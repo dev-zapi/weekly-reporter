@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dev-zapi/weekly-reporter/internal/api"
 	"github.com/dev-zapi/weekly-reporter/internal/auth"
@@ -87,6 +88,17 @@ const fixtureTime int64 = 1_760_000_000
 // seedPlan 写一条 period_plans 行并返回其 id。
 func (h *harness) seedPlan(scope, periodStart, periodEnd string, monthKey *string) int64 {
 	h.t.Helper()
+	if scope == "week" {
+		start, startErr := time.Parse("2006-01-02", periodStart)
+		end, endErr := time.Parse("2006-01-02", periodEnd)
+		if startErr == nil && endErr == nil && start.Weekday() == time.Monday &&
+			end.Weekday() == time.Sunday && end.Sub(start) == 6*24*time.Hour {
+			// Create Sunday-Friday plans from fixture dates so endpoint tests
+			// exercise the current period rules.
+			periodStart = start.AddDate(0, 0, -1).Format("2006-01-02")
+			periodEnd = end.AddDate(0, 0, -2).Format("2006-01-02")
+		}
+	}
 
 	res, err := h.sqlDB.Exec(
 		`INSERT INTO period_plans (scope, period_start, period_end, month_key, created_at, updated_at)

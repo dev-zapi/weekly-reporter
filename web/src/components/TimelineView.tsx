@@ -1,11 +1,11 @@
 import { useState, useMemo } from 'react'
-import { startOfWeek, endOfWeek, getWeek } from 'date-fns'
 import { Inbox } from 'lucide-react'
 import { TimelineViewSwitcher } from './TimelineViewSwitcher'
 import { TimelineGroup } from './TimelineGroup'
 import type { TimelineEvent } from '@/lib/event-view'
 import type { RawEvent } from '@/lib/db/schema'
 import { toValidDate } from '@/lib/time-format'
+import { getWeekAttributionDate, getWeekPeriodNumber, getWeekPeriodRange } from '@/lib/periods'
 import styles from './timeline.module.css'
 
 type ViewMode = 'day' | 'week' | 'month'
@@ -35,12 +35,14 @@ function groupEventsByViewMode(events: TimelineEvent[], viewMode: ViewMode): Map
         key = new Intl.DateTimeFormat(undefined, { dateStyle: 'full' }).format(eventDate)
         break
       case 'week':
-        const weekStart = startOfWeek(eventDate, { weekStartsOn: 1 })
-        const weekEnd = endOfWeek(eventDate, { weekStartsOn: 1 })
-        const weekNumber = getWeek(weekStart, { weekStartsOn: 1 })
+        const { start, end } = getWeekPeriodRange(eventDate)
+        const weekStart = new Date(`${start}T00:00:00`)
+        const weekEnd = new Date(`${end}T00:00:00`)
+        const workday = getWeekAttributionDate(start)
+        const weekNumber = getWeekPeriodNumber(eventDate)
         const dateFormatter = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' })
         const yearFormatter = new Intl.DateTimeFormat(undefined, { year: 'numeric' })
-        key = `${yearFormatter.format(weekStart)} Week ${weekNumber} (${dateFormatter.format(weekStart)} – ${dateFormatter.format(weekEnd)})`
+        key = `${yearFormatter.format(workday)} Week ${weekNumber} (${dateFormatter.format(weekStart)} – ${dateFormatter.format(weekEnd)})`
         break
       case 'month':
         key = new Intl.DateTimeFormat(undefined, { year: 'numeric', month: 'long' }).format(eventDate)

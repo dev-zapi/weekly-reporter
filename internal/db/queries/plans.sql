@@ -26,9 +26,8 @@ INSERT INTO period_plans (scope, period_start, period_end, month_key, created_at
 VALUES (?, ?, ?, ?, ?, ?)
 RETURNING id, scope, period_start, period_end, month_key, created_at, updated_at;
 
--- The weeks attributed to a month: Monday-start weeks whose start day falls in
--- the month range (blueprint / plans route's getMonthWeeks). Weeks starting in
--- an adjacent month are deliberately absent.
+-- Work weeks attributed to a month by their Monday workday. Callers translate
+-- the first and last attributed Mondays to their preceding Sunday start keys.
 -- name: ListWeekPlansStartingInRange :many
 SELECT id, scope, period_start, period_end, month_key, created_at, updated_at
 FROM period_plans

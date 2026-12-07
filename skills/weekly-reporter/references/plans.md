@@ -1,8 +1,9 @@
 # Plans (周计划 / 月度计划 / 计划条目 / 计划项评论)
 
 Period plans are independent entities: they exist before, during and after any
-weekly report, and are never attached to one. A plan covers one natural week
-(Monday start) or one calendar month; plan items carry the work, and plan-side
+weekly report, and are never attached to one. A plan covers one Sunday-Friday
+work week (Saturday belongs to the following period) or one calendar month;
+plan items carry the work, and plan-side
 comments carry context *about* that work.
 
 This module does **not** cover the "下周计划" section inside a weekly report
@@ -50,8 +51,8 @@ wrp plans list --scope month --date <YYYY-MM-DD>
 
 - `--scope` is required: `week` or `month`.
 - Week scope takes either `--date` (any day inside the week) or **both**
-  `--week-start` and `--week-end`; the API canonicalizes the pair to the Monday
-  week, so a within-week start and any date of that week address the same plan.
+  `--week-start` and `--week-end`; the API canonicalizes the pair to the Sunday-Friday
+  work week containing `weekStart`, so a within-period date addresses the same plan.
 - Month scope takes either `--month YYYY-MM` or `--date`.
 
 Output:
@@ -81,7 +82,7 @@ and `--urgent` as described above. Priority and both markers are validated
 literal `true`/`false` is rejected without touching the API.
 
 **Parent containment**: a parent link must be a *week item → month item*
-relationship, and the parent month must contain the week's start date. The API
+relationship, and the parent month must contain the week's Monday workday. The API
 enforces existence, month scope and containment; a violation comes back as
 HTTP 400 and the client prints the API detail (so "the parent's month does not
 contain the week start" is visible, not a generic failure). Month items cannot

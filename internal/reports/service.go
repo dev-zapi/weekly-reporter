@@ -10,6 +10,7 @@ import (
 
 	"github.com/dev-zapi/weekly-reporter/internal/db"
 	"github.com/dev-zapi/weekly-reporter/internal/officialtemplates"
+	"github.com/dev-zapi/weekly-reporter/internal/periods"
 	"github.com/dev-zapi/weekly-reporter/internal/template"
 )
 
@@ -76,7 +77,8 @@ type WeekBounds struct {
 // 日界落在请求偏移上。startLocation / endLocation 来自两个入参各自的偏移；
 // regenerate-source 没有创建偏移可依，显式传 UTC（见 RegenerateSourceDrafts）。
 func ParseWeekBounds(weekStart, weekEnd string, startLocation, endLocation *time.Location) (start, end WeekBounds) {
-	start = dayBoundary(weekStart, false, startLocation)
+	startDate := periods.EventWindowStart(weekStart, weekEnd)
+	start = dayBoundary(startDate, false, startLocation)
 	end = dayBoundary(weekEnd, true, endLocation)
 	return start, end
 }

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { useNavigate } from 'react-router'
-import { addWeeks, getWeek, getYear, subWeeks } from 'date-fns'
+import { addWeeks, getYear, subWeeks } from 'date-fns'
 import { ArrowLeft, Briefcase, ChevronLeft, ChevronRight, FileText, RefreshCw, User } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -9,6 +9,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { apiFetch, traceSuffix } from '@/lib/api-client'
 import { formatSystemDate, toBrowserOffsetInstant } from '@/lib/time-format'
 import { formatDate, getWeekRange } from '@/lib/utils'
+import { getWeekAttributionDate, getWeekPeriodNumber } from '@/lib/periods'
 import { WorkbenchLayout } from '@/components/WorkbenchLayout'
 import styles from './new-report.module.css'
 
@@ -50,16 +51,17 @@ export default function NewReportPage() {
   const weekEnd = formatDate(end)
   // The wire takes the browser-zone midnight with its offset; the stored period
   // key stays date-only, so the display values above are unchanged. `end` from
-  // getWeekRange is the Sunday's 23:59:59.999, so rebuild midnight from the key.
+  // getWeekRange is the Friday's 23:59:59.999, so rebuild midnight from the key.
   const weekStartInstant = toBrowserOffsetInstant(new Date(`${weekStart}T00:00:00`))
   const weekEndInstant = toBrowserOffsetInstant(new Date(`${weekEnd}T00:00:00`))
   const displayWeekStart = baseDate ? formatSystemDate(`${weekStart}T00:00:00`) : '—'
   const displayWeekEnd = baseDate ? formatSystemDate(`${weekEnd}T00:00:00`) : '—'
-  const year = getYear(baseDate ?? new Date(0))
-  const weekNumber = getWeek(baseDate ?? new Date(0), { weekStartsOn: 1 })
+  const workday = getWeekAttributionDate(weekStart)
+  const year = getYear(workday)
+  const weekNumber = getWeekPeriodNumber(baseDate ?? new Date(0))
   const [titleOverride, setTitleOverride] = useState<string | null>(null)
   const title = titleOverride ?? (baseDate
-    ? `${getYear(baseDate)} Week ${getWeek(baseDate, { weekStartsOn: 1 })} Work Report`
+    ? `${year} Week ${weekNumber} Work Report`
     : '')
 
   function changeWeek(nextDate: Date) {
@@ -249,7 +251,7 @@ export default function NewReportPage() {
           <section className={styles.settingSection} aria-labelledby="report-period-heading">
             <div className={styles.sectionHeading}>
               <h2 id="report-period-heading">Report period</h2>
-              <span>Monday–Sunday</span>
+              <span>Sunday–Friday · Saturday goes to the next period</span>
             </div>
             <div className={styles.weekControl}>
               <button

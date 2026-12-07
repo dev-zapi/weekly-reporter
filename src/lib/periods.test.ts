@@ -1,6 +1,10 @@
 import { describe, it, expect } from 'vitest'
 import {
   getWeekPeriodRange,
+  getWeekEventRange,
+  getWeekAttributionDate,
+  getWeekPeriodsInMonth,
+  getWeekPeriodNumber,
   getMonthPeriodRange,
   getMonthPeriodRangeByKey,
   getNextWeekPeriodRange,
@@ -40,44 +44,72 @@ describe('date-only and month keys expand to browser-offset midnights', () => {
 })
 
 describe('getWeekPeriodRange', () => {
-  it('should return Monday-start week range as yyyy-MM-dd strings', () => {
+  it('returns Sunday-Friday for a weekday', () => {
     // Wednesday 2026-10-14
     const date = new Date(2026, 9, 14)
     const result = getWeekPeriodRange(date)
     expect(result).toEqual({
-      start: '2026-10-12', // Monday
-      end: '2026-10-18', // Sunday
+      start: '2026-10-11', // Sunday
+      end: '2026-10-16', // Friday
     })
   })
 
-  it('should handle Monday correctly', () => {
-    // Monday 2026-10-12
-    const date = new Date(2026, 9, 12)
-    const result = getWeekPeriodRange(date)
+  it('keeps Sunday and Friday in the same period', () => {
+    const sunday = new Date(2026, 9, 11)
+    const friday = new Date(2026, 9, 16)
+    const result = getWeekPeriodRange(sunday)
     expect(result).toEqual({
-      start: '2026-10-12',
-      end: '2026-10-18',
+      start: '2026-10-11',
+      end: '2026-10-16',
+    })
+    expect(getWeekPeriodRange(friday)).toEqual(result)
+  })
+
+  it('assigns Saturday to the following period', () => {
+    const saturday = new Date(2026, 9, 17)
+    expect(getWeekPeriodRange(saturday)).toEqual({
+      start: '2026-10-18',
+      end: '2026-10-23',
     })
   })
 
-  it('should handle Sunday correctly', () => {
-    // Sunday 2026-10-18
-    const date = new Date(2026, 9, 18)
-    const result = getWeekPeriodRange(date)
-    expect(result).toEqual({
-      start: '2026-10-12',
-      end: '2026-10-18',
-    })
-  })
-
-  it('should handle month boundaries', () => {
-    // Friday 2026-10-02 (week starts Sep 28)
+  it('handles a work week that starts in the prior month', () => {
     const date = new Date(2026, 9, 2)
     const result = getWeekPeriodRange(date)
     expect(result).toEqual({
-      start: '2026-09-28', // Monday Sep 28
-      end: '2026-10-04', // Sunday Oct 4
+      start: '2026-09-27',
+      end: '2026-10-02',
     })
+  })
+})
+
+describe('weekly attribution and event windows', () => {
+  it('includes the Saturday immediately before the displayed Sunday-Friday period', () => {
+    expect(getWeekEventRange('2026-11-29', '2026-12-04')).toEqual({
+      start: '2026-11-28',
+      end: '2026-12-04',
+    })
+    expect(getWeekEventRange('2026-11-30', '2026-12-06')).toEqual({
+      start: '2026-11-30',
+      end: '2026-12-06',
+    })
+  })
+
+  it('attributes the period to its Monday for month grouping', () => {
+    expect(getWeekAttributionDate('2026-11-29')).toEqual(new Date(2026, 10, 30))
+  })
+
+  it('lists monthly periods by their Monday workday', () => {
+    expect(getWeekPeriodsInMonth(new Date(2026, 11, 1))).toEqual([
+      { start: '2026-12-06', end: '2026-12-11' },
+      { start: '2026-12-13', end: '2026-12-18' },
+      { start: '2026-12-20', end: '2026-12-25' },
+      { start: '2026-12-27', end: '2027-01-01' },
+    ])
+  })
+
+  it('keeps report week numbers based on the Monday workday', () => {
+    expect(getWeekPeriodNumber(new Date(2026, 10, 29))).toBe(49)
   })
 })
 
@@ -166,19 +198,19 @@ describe('getMonthPeriodRangeByKey', () => {
 })
 
 describe('getNextWeekPeriodRange', () => {
-  it('should return the Monday-start week after the given week start', () => {
-    const result = getNextWeekPeriodRange('2026-10-12')
+  it('returns the next Sunday-Friday period', () => {
+    const result = getNextWeekPeriodRange('2026-10-11')
     expect(result).toEqual({
-      start: '2026-10-19',
-      end: '2026-10-25',
+      start: '2026-10-18',
+      end: '2026-10-23',
     })
   })
 
   it('should roll over a year boundary', () => {
-    const result = getNextWeekPeriodRange('2026-12-28')
+    const result = getNextWeekPeriodRange('2026-12-27')
     expect(result).toEqual({
-      start: '2027-01-04',
-      end: '2027-01-10',
+      start: '2027-01-03',
+      end: '2027-01-08',
     })
   })
 })

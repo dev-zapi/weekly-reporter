@@ -27,10 +27,10 @@ If the weekly-reporter skill is not installed, run the client directly from the 
 
 ## Flow A — author a new final
 
-**1. Pin the week.** Agree the exact date range with the user ("this week" → which Monday–Sunday?). Then verify what it holds *before* creating anything:
+**1. Pin the week.** Agree the exact displayed work-period range with the user ("this week" → which Sunday–Friday?). The preview and report snapshot also include the preceding Saturday, which belongs to that period. Then verify what it holds *before* creating anything:
 
 ```bash
-wrp reports preview --start 2026-09-14 --end 2026-09-20
+wrp reports preview --start 2026-09-13 --end 2026-09-18
 ```
 
 Empty draft for a variant → say so and stop for that variant; the fix is a collect-source sync or a date correction, not writing. `preview` prints one line of compact JSON: read `variants[].sourceDraft` for each audience variant (the `- No events this week` or legacy `- 本周暂无事件` literal marks an empty draft).
@@ -38,8 +38,8 @@ Empty draft for a variant → say so and stop for that variant; the fix is a col
 **2. Reuse or create.** Check the week isn't already covered, then create if needed:
 
 ```bash
-wrp reports list --start 2026-09-14 --end 2026-09-20
-wrp reports create --title "2026 Week 38 Work Report" --start 2026-09-14 --end 2026-09-20
+wrp reports list --start 2026-09-13 --end 2026-09-18
+wrp reports create --title "2026 Week 38 Work Report" --start 2026-09-13 --end 2026-09-18
 ```
 
 Nothing stops duplicate reports for one week, so always list first: `wrp reports list` prints one JSON line, and `reports[].id` plus each report's `variants` array tell you whether a report for the week already exists. If one exists with a current final, you are in Flow B, not here.
@@ -59,10 +59,10 @@ wrp reports show <id> --variant leadership --part source
 
 Note the `sourceRevision` in the selected variant (`variants[].sourceRevision`; `--part source` keeps the meta fields) — you will pass it when saving.
 
-**5. Optionally consult the previous week's final.** If you want continuity, look up the previous week (weekStart − 7) and, if that report has a current final for the same variant, read its 下周计划 section:
+**5. Optionally consult the previous week's final.** If you want continuity, look up the previous Sunday-Friday period (weekStart − 7) and, if that report has a current final for the same variant, read its 下周计划 section:
 
 ```bash
-wrp reports list --start 2026-09-07 --end 2026-09-13
+wrp reports list --start 2026-09-06 --end 2026-09-11
 wrp reports show <prevId> --variant leadership --part final
 ```
 

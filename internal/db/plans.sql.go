@@ -839,9 +839,8 @@ type ListWeekPlansStartingInRangeParams struct {
 	PeriodStart_2 string `json:"period_start_2"`
 }
 
-// The weeks attributed to a month: Monday-start weeks whose start day falls in
-// the month range (blueprint / plans route's getMonthWeeks). Weeks starting in
-// an adjacent month are deliberately absent.
+// Work weeks attributed to a month by their Monday workday. Callers translate
+// the first and last attributed Mondays to their preceding Sunday start keys.
 func (q *Queries) ListWeekPlansStartingInRange(ctx context.Context, arg ListWeekPlansStartingInRangeParams) ([]PeriodPlan, error) {
 	rows, err := q.db.QueryContext(ctx, listWeekPlansStartingInRange, arg.PeriodStart, arg.PeriodStart_2)
 	if err != nil {

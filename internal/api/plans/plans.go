@@ -16,6 +16,7 @@ import (
 
 	"github.com/dev-zapi/weekly-reporter/internal/api/respond"
 	"github.com/dev-zapi/weekly-reporter/internal/db"
+	"github.com/dev-zapi/weekly-reporter/internal/periods"
 	"github.com/dev-zapi/weekly-reporter/internal/wiretime"
 )
 
@@ -223,7 +224,7 @@ func listPlansHandler(deps Deps) http.HandlerFunc {
 					wiretime.InvalidInstantParam(w, "weekEnd", "INVALID_WEEK_END")
 					return
 				}
-				// 以 weekStart 归一到周一开头的规范周，不信任原始成对区间：
+				// 以 weekStart 归一到周日开头的工作周期，不信任原始成对区间：
 				// 周内任意日期都解析到同一条计划行。日历按 weekStart 自带偏移读。
 				periodStart, periodEnd = weekPeriodRange(startInstant)
 			default:
@@ -351,11 +352,15 @@ func getPlanByPeriod(ctx context.Context, q *db.Queries, scope, periodStart, per
 	return row, true, nil
 }
 
-// monthWeeks 复刻 getMonthWeeks：归属某月的周一开头周（按 period_start 升序）。
+// monthWeeks lists plans whose Monday workday falls in the calendar month.
 func monthWeeks(ctx context.Context, q *db.Queries, monthStart, monthEnd string) ([]db.PeriodPlan, error) {
+	start, end, ok := periods.MonthWeekStartRange(monthStart, monthEnd)
+	if !ok {
+		return []db.PeriodPlan{}, nil
+	}
 	return q.ListWeekPlansStartingInRange(ctx, db.ListWeekPlansStartingInRangeParams{
-		PeriodStart:   monthStart,
-		PeriodStart_2: monthEnd,
+		PeriodStart:   start,
+		PeriodStart_2: end,
 	})
 }
 

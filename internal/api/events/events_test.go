@@ -114,6 +114,38 @@ func TestEventsGetFiltersByWeekRangeAtRequestOffset(t *testing.T) {
 	}
 }
 
+func TestEventsGetIncludesSaturdayInFollowingSundayFridayPeriod(t *testing.T) {
+	h := newHarness(t)
+	saturday := h.seedEvent("Saturday assigned forward", "manual", mustUnix(t, "2026-11-28T12:00:00+08:00"), "")
+	sunday := h.seedEvent("Sunday period start", "manual", mustUnix(t, "2026-11-29T00:00:00+08:00"), "")
+	friday := h.seedEvent("Friday period end", "manual", mustUnix(t, "2026-12-04T23:59:59+08:00"), "")
+	tooLate := h.seedEvent("Following Saturday", "manual", mustUnix(t, "2026-12-05T00:00:00+08:00"), "")
+
+	q := url.Values{}
+	q.Set("weekStart", "2026-11-29T00:00:00+08:00")
+	q.Set("weekEnd", "2026-12-04T00:00:00+08:00")
+	rec := h.do(http.MethodGet, "/api/events?"+q.Encode(), "", testPassword)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
+	}
+	resp := decodeEvents(t, rec.Body.Bytes())
+	if len(resp.Events) != 3 {
+		t.Fatalf("events = %+v, want Saturday through Friday events", resp.Events)
+	}
+	gotIDs := map[int64]bool{}
+	for _, event := range resp.Events {
+		gotIDs[event.ID] = true
+	}
+	for _, id := range []int64{saturday, sunday, friday} {
+		if !gotIDs[id] {
+			t.Fatalf("event %d missing from work period: %+v", id, resp.Events)
+		}
+	}
+	if gotIDs[tooLate] {
+		t.Fatalf("following Saturday must belong to the next period")
+	}
+}
+
 // 票内用例：status 参数 route.ts 根本不读，传了也必须被忽略。
 func TestEventsGetIgnoresUnknownStatusParam(t *testing.T) {
 	h := newHarness(t)

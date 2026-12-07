@@ -101,6 +101,9 @@ wrp events list [--date <YYYY-MM-DD>] [--week-start <YYYY-MM-DD>] [--week-end <Y
 
 - `--date` — single local day.
 - `--week-start` + `--week-end` — inclusive date range.
+
+For a Sunday-Friday work period, the range also includes the Saturday immediately
+before the displayed Sunday. That Saturday is assigned to the following period.
 - `--tags` — comma-separated tag filter; when present it overrides the
   date/week filters (full-timeline semantics).
 - `--source` — `manual`, or `auto` (any collect source).

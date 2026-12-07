@@ -2,10 +2,26 @@ package reports_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/dev-zapi/weekly-reporter/internal/reports"
 	"github.com/dev-zapi/weekly-reporter/internal/template"
 )
+
+func TestParseWeekBoundsIncludesSaturdayForSundayFridayPeriod(t *testing.T) {
+	location := time.FixedZone("+08:00", 8*60*60)
+	start, end := reports.ParseWeekBounds("2026-11-29", "2026-12-04", location, location)
+	if !start.Valid || !end.Valid {
+		t.Fatal("week bounds should be valid")
+	}
+	wantStart := time.Date(2026, 11, 28, 0, 0, 0, 0, location).Unix()
+	wantEnd := time.Date(2026, 12, 4, 23, 59, 59, 0, location).Unix()
+	if start.Start != wantStart || end.End != wantEnd {
+		t.Fatalf("bounds = %s..%s, want %s..%s",
+			time.Unix(start.Start, 0).In(location), time.Unix(end.End, 0).In(location),
+			time.Unix(wantStart, 0).In(location), time.Unix(wantEnd, 0).In(location))
+	}
+}
 
 // 用例集对照 src/lib/reports/source-draft.test.ts（该 vitest 保留：source-draft.ts
 // 同时被 client 组件 import，按 ADR-0029 的边界留在 vitest）。

@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dev-zapi/weekly-reporter/internal/periods"
 	"github.com/dev-zapi/weekly-reporter/internal/wiretime"
 )
 
@@ -28,14 +29,10 @@ func parseOffsetInstant(value string) (time.Time, bool) {
 
 func formatDate(t time.Time) string { return t.Format("2006-01-02") }
 
-// weekPeriodRange 返回 date 所在自然周的周一..周日，日历读数按 date 自身
-// 偏移解释（wire 入参是请求偏移；defer 的 date-only 键以 UTC 承载，两者都自洽）。
+// weekPeriodRange 返回周日到周五的工作周期。周六归入下一周期，日历读数按 date
+// 自身偏移解释。
 func weekPeriodRange(date time.Time) (start, end string) {
-	// Go 的 Weekday 以周日为 0；date-fns 的 weekStartsOn:1 以周一为第一天。
-	offset := (int(date.Weekday()) + 6) % 7
-	first := time.Date(date.Year(), date.Month(), date.Day()-offset, 0, 0, 0, 0, date.Location())
-	last := first.AddDate(0, 0, 6)
-	return formatDate(first), formatDate(last)
+	return periods.WeekRange(date)
 }
 
 // monthPeriodRange 返回 date 所在自然月的月键与首末日，年/月同样按 date 自身
@@ -45,21 +42,9 @@ func monthPeriodRange(date time.Time) (monthKey, start, end string) {
 	return date.Format("2006-01"), formatDate(first), formatDate(first.AddDate(0, 1, -1))
 }
 
-// nextWeekPeriodRange 复刻 getNextWeekPeriodRange：入参是已存的 date-only
-// 周期键，纯日历 +7 天后取周范围。用 UTC 承载，日期算术与服务器时区无关。
+// nextWeekPeriodRange 的入参是已存的 Sunday date-only 周期键。
 func nextWeekPeriodRange(weekStart string) (start, end string) {
-	segments := strings.Split(weekStart, "-")
-	year := numberOrZero(segments[0])
-	month := 1
-	if len(segments) > 1 {
-		month = numberOrZero(segments[1])
-	}
-	day := 1
-	if len(segments) > 2 {
-		day = numberOrZero(segments[2])
-	}
-	date := time.Date(year, time.Month(month), day, 0, 0, 0, 0, time.UTC)
-	return weekPeriodRange(date.AddDate(0, 0, 7))
+	return periods.NextWeekRange(weekStart)
 }
 
 // nextMonthPeriodRange 复刻 getNextMonthPeriodRange：入参是已存的 date-only

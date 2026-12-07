@@ -12,6 +12,11 @@ events afterwards does **not** change an existing report — only
 `wrp reports regenerate-source` re-reads events. Treat the snapshot as what the
 report actually knows about that week.
 
+The displayed work period is Sunday-Friday. Saturday events are assigned to the
+following period, so preview/create for a Sunday-Friday range include the
+preceding Saturday in the event snapshot while keeping the displayed range
+Sunday-Friday. Custom date ranges keep their exact event-window start.
+
 Each report has exactly two **audience variants**:
 
 - `leadership` — work-scope events plus manual entries.
@@ -50,7 +55,7 @@ wrp reports list [--query <text>] [--start <YYYY-MM-DD>] [--end <YYYY-MM-DD>]
 Page mode prints the body as returned, for example:
 
 ```json
-{"reports":[{"id":12,"title":"…","weekStart":"2026-02-09","weekEnd":"2026-02-15","variants":[…]}],"total":12,"page":1,"pageSize":10}
+{"reports":[{"id":12,"title":"…","weekStart":"2026-02-08","weekEnd":"2026-02-13","variants":[…]}],"total":12,"page":1,"pageSize":10}
 ```
 
 Paging state lives in the body: `page`, `pageSize` and `total`. Continue while

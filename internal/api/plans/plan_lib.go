@@ -8,6 +8,7 @@ import (
 
 	"github.com/dev-zapi/weekly-reporter/internal/api/jsstr"
 	"github.com/dev-zapi/weekly-reporter/internal/db"
+	"github.com/dev-zapi/weekly-reporter/internal/periods"
 )
 
 // 本文件移植 src/lib/plan-items.ts：优先级/象限标志校验、周期计划自动创建、
@@ -132,7 +133,7 @@ func parentLinkScopeError(childScope string) *string {
 
 // validateParentLink 复刻 src/lib/plan-items.ts 的 validateParentLink：
 // 结构是单向的（week 条目可以挂到 month 条目上，反之不行），且父条目所在
-// 日历月必须包含子周的开始日，父链因此永不跨期。
+// 日历月必须包含子周的周一工作日，父链因此永不跨期。
 func validateParentLink(ctx context.Context, q *db.Queries, childScope, childPeriodStart string, parentItemID int64) (parentLinkValidation, error) {
 	if msg := parentLinkScopeError(childScope); msg != nil {
 		return parentLinkValidation{Error: *msg}, nil
@@ -157,9 +158,10 @@ func validateParentLink(ctx context.Context, q *db.Queries, childScope, childPer
 		return parentLinkValidation{Error: "parentItemId must reference a month item"}, nil
 	}
 
-	// 字符串比较即可：三个值都是 yyyy-MM-dd。
-	if childPeriodStart < parentPlan.PeriodStart || childPeriodStart > parentPlan.PeriodEnd {
-		return parentLinkValidation{Error: "parentItemId must belong to the month containing the week start date"}, nil
+	// A week's Monday workday determines its month, not the preceding Sunday key.
+	workday, ok := periods.AttributionDate(childPeriodStart)
+	if !ok || workday < parentPlan.PeriodStart || workday > parentPlan.PeriodEnd {
+		return parentLinkValidation{Error: "parentItemId must belong to the month containing the week workday"}, nil
 	}
 
 	return parentLinkValidation{OK: true}, nil

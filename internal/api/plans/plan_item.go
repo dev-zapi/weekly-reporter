@@ -112,14 +112,13 @@ func createPlanItemHandler(deps Deps) http.HandlerFunc {
 					wiretime.InvalidInstantParam(w, "weekStart", "INVALID_WEEK_START")
 					return
 				}
-				endInstant, endOK := parseOffsetInstant(weekEnd)
+				_, endOK := parseOffsetInstant(weekEnd)
 				if !weekEndIsString || !endOK {
 					wiretime.InvalidInstantParam(w, "weekEnd", "INVALID_WEEK_END")
 					return
 				}
-				// 与 plans 的 GET 不同：这里不归一化到周一，直接采信入参区间。
-				// 每个时刻折算成其自带偏移下的 date-only 周期键。
-				periodStart, periodEnd = formatDate(startInstant), formatDate(endInstant)
+				// Normalize to the Sunday-Friday work period using weekStart's offset.
+				periodStart, periodEnd = weekPeriodRange(startInstant)
 			} else {
 				rawMonth, hasMonth := body["month"]
 				if !hasMonth || !truthyJSON(rawMonth) {
