@@ -403,14 +403,14 @@ func TestVerifyLedgerFailsClosed(t *testing.T) {
 
 // ---------------------------------------------------------------- corpus
 
-// 真实语料必须冻结在 42 条，结构自洽（dialect/idx/tag/文件齐全）。
+// 真实语料必须冻结在 41 条，结构自洽（dialect/idx/tag/文件齐全）。
 func TestEmbeddedCorpusFrozenHead(t *testing.T) {
 	corpus, err := migrate.DefaultCorpus()
 	if err != nil {
 		t.Fatalf("DefaultCorpus: %v", err)
 	}
-	if n := corpus.Len(); n != 42 {
-		t.Fatalf("冻结头部应为 42 条，实际 %d", n)
+	if n := corpus.Len(); n != 41 {
+		t.Fatalf("冻结头部应为 41 条，实际 %d", n)
 	}
 	if corpus.Dialect() != "sqlite" {
 		t.Fatalf("dialect 应为 sqlite，实际 %q", corpus.Dialect())

@@ -155,38 +155,6 @@ function latestMigrationTimestamp(): number {
 }
 
 describe('applyDatabaseMigrations', () => {
-  it('rekeys weekly plans while preserving their items and associations', () => {
-    const sqlite = new Database(':memory:')
-    sqlite.exec(`
-      CREATE TABLE period_plans (id INTEGER PRIMARY KEY, scope TEXT, period_start TEXT, period_end TEXT);
-      CREATE TABLE period_plan_items (id INTEGER PRIMARY KEY, period_plan_id INTEGER, parent_item_id INTEGER, status TEXT);
-      CREATE TABLE plan_item_comments (id INTEGER PRIMARY KEY, plan_item_id INTEGER, content TEXT);
-      INSERT INTO period_plans VALUES (1, 'week', '2026-11-30', '2026-12-06');
-      INSERT INTO period_plans VALUES (2, 'month', '2026-11-01', '2026-11-30');
-      INSERT INTO period_plan_items VALUES (10, 1, 20, 'done');
-      INSERT INTO period_plan_items VALUES (20, 2, NULL, 'planned');
-      INSERT INTO plan_item_comments VALUES (30, 10, 'keep the attached history');
-    `)
-
-    sqlite.exec(fs.readFileSync(path.join(migrationsFolder, '0041_sunday_friday_work_weeks.sql'), 'utf8'))
-
-    expect(sqlite.prepare('SELECT period_start, period_end FROM period_plans WHERE id = 1').get()).toEqual({
-      period_start: '2026-11-29',
-      period_end: '2026-12-04',
-    })
-    expect(sqlite.prepare('SELECT id, period_plan_id, parent_item_id, status FROM period_plan_items WHERE id = 10').get()).toEqual({
-      id: 10,
-      period_plan_id: 1,
-      parent_item_id: 20,
-      status: 'done',
-    })
-    expect(sqlite.prepare('SELECT plan_item_id, content FROM plan_item_comments WHERE id = 30').get()).toEqual({
-      plan_item_id: 10,
-      content: 'keep the attached history',
-    })
-
-    sqlite.close()
-  })
   it('applies the complete migration chain to a new SQLite database', () => {
     const sqlite = new Database(':memory:')
 
@@ -211,7 +179,7 @@ describe('applyDatabaseMigrations', () => {
     expect(columnNames(sqlite, 'period_plan_items')).toEqual(expect.arrayContaining(['is_important', 'is_urgent']))
     expect(sqlite.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'plan_item_comments'").get()).toBeTruthy()
     expect(sqlite.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'comment_references'").get()).toBeTruthy()
-    expect(sqlite.prepare('SELECT COUNT(*) AS count FROM __drizzle_migrations').get()).toEqual({ count: 42 })
+    expect(sqlite.prepare('SELECT COUNT(*) AS count FROM __drizzle_migrations').get()).toEqual({ count: 41 })
 
     sqlite.close()
   })

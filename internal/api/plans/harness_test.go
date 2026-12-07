@@ -93,8 +93,8 @@ func (h *harness) seedPlan(scope, periodStart, periodEnd string, monthKey *strin
 		end, endErr := time.Parse("2006-01-02", periodEnd)
 		if startErr == nil && endErr == nil && start.Weekday() == time.Monday &&
 			end.Weekday() == time.Sunday && end.Sub(start) == 6*24*time.Hour {
-			// Existing fixtures use the old Monday-Sunday pair; seed their migrated
-			// Sunday-Friday keys so endpoint tests exercise the current data model.
+			// Create Sunday-Friday plans from fixture dates so endpoint tests
+			// exercise the current period rules.
 			periodStart = start.AddDate(0, 0, -1).Format("2006-01-02")
 			periodEnd = end.AddDate(0, 0, -2).Format("2006-01-02")
 		}

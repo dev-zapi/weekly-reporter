@@ -288,13 +288,6 @@
       "when": 1793609809825,
       "tag": "0040_nappy_vin_gonzales",
       "breakpoints": true
-    },
-    {
-      "idx": 41,
-      "version": "6",
-      "when": 1796546530431,
-      "tag": "0041_sunday_friday_work_weeks",
-      "breakpoints": true
     }
   ]
 }

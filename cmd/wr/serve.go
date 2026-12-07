@@ -95,7 +95,7 @@ func runServe(args []string) error {
 
 	// ---- 账本校验（ADR-0026，蓝图 §4 启动序列）----
 	// 读 env 之后、挂路由与 embed 之前：只读校验 __drizzle_migrations 的已应用集合
-	// 等于当前迁移头部，容忍历史怪癖；失败 fail closed 拒启，绝不执行迁移 SQL。
+	// 等于冻结头部（41/41），容忍历史怪癖；失败 fail closed 拒启，绝不执行迁移 SQL。
 	// 显式迁移只在 `wr db migrate`。
 	if err := validateLedger(conn); err != nil {
 		return fmt.Errorf("migration ledger verification failed: %w", err)

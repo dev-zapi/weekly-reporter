@@ -10,7 +10,7 @@ Report event snapshots include the Saturday immediately before the displayed Sun
 
 Weekly plans use the same Sunday-Friday keys. Their month attribution uses the included Monday workday, preserving the existing Monday-based week-to-month relationship. A Sunday-Friday week that crosses a month boundary belongs to the month containing its Monday.
 
-The month-to-week association remains stable under this re-keying because the new Sunday key is exactly one day before the old Monday key, and the attribution date is that following Monday. Migration 0041 re-keys existing Monday-Sunday period-plan rows to Sunday-Friday keys without rewriting items, comments, or parent links. Existing reports and snapshots retain their original date ranges as historical records.
+New weekly plans use Sunday-Friday keys. Existing weekly plans, reports, and event snapshots retain their stored dates. The migration journal stays at its 41-entry baseline.
 
 ## Considered Options
 
@@ -22,5 +22,5 @@ The month-to-week association remains stable under this re-keying because the ne
 
 - Report creation UI, weekly plan views, month-plan attribution, and timeline weekly grouping share one date-range implementation per runtime.
 - Report preview and create include the preceding Saturday in factual event snapshots for a Sunday-Friday period.
-- Existing week-plan keys are re-keyed once. Existing final reports remain historical.
+- New weekly plans use Sunday-Friday keys, and historical periods keep their stored dates.
 - Calendar week numbers continue to use the Monday workday, preserving familiar report titles.
