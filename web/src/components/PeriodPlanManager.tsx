@@ -6,7 +6,6 @@ import {
   subWeeks,
   addMonths,
   subMonths,
-  startOfWeek,
 } from 'date-fns'
 import {
   Activity,
@@ -23,7 +22,13 @@ import {
 } from './PeriodPlanItemRow'
 import { PlanContextPanel } from './PlanContextPanel'
 import { WorkbenchLayout } from './WorkbenchLayout'
-import { getWeekPeriodRange, getMonthPeriodRange, dateOnlyToOffsetInstant, monthKeyToOffsetInstant } from '@/lib/periods'
+import {
+  getWeekPeriodRange,
+  getWeekPeriodsInMonth,
+  getMonthPeriodRange,
+  dateOnlyToOffsetInstant,
+  monthKeyToOffsetInstant,
+} from '@/lib/periods'
 import {
   PLAN_ITEM_STATUS_LABELS,
   PLAN_ITEM_STATUS_ORDER,
@@ -53,21 +58,9 @@ function parsePeriodStart(start: string | null | undefined): Date | null {
   return Number.isNaN(date.getTime()) ? null : date
 }
 
-/**
- * The Monday-start weeks attributed to a month: weeks whose start day falls
- * inside the month range. This mirrors the server's derived week→month
- * attribution, so a week starting in an adjacent month is never offered.
- */
+/** Work weeks attributed by the month containing their Monday workday. */
 function getMonthWeekOptions(date: Date): Array<{ start: string; end: string }> {
-  const month = getMonthPeriodRange(date)
-  const firstMonday = startOfWeek(new Date(`${month.start}T00:00:00`), { weekStartsOn: 1 })
-  const weeks: Array<{ start: string; end: string }> = []
-  for (let cursor = firstMonday; ; cursor = addWeeks(cursor, 1)) {
-    const range = getWeekPeriodRange(cursor)
-    if (range.start > month.end) break
-    if (range.start >= month.start) weeks.push(range)
-  }
-  return weeks
+  return getWeekPeriodsInMonth(date)
 }
 
 /**

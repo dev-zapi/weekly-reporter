@@ -114,13 +114,13 @@ func TestListCommentsAggregatesChainWithSourcePeriods(t *testing.T) {
 	assertField(t, "first planItemId", first["planItemId"], original)
 	firstPeriod := first["sourcePeriod"].(map[string]any)
 	assertField(t, "first scope", firstPeriod["scope"], "week")
-	assertField(t, "first periodStart", firstPeriod["periodStart"], "2026-10-12")
-	assertField(t, "first periodEnd", firstPeriod["periodEnd"], "2026-10-18")
-	assertField(t, "first label", firstPeriod["label"], "Week 2026-10-12 - 2026-10-18")
+	assertField(t, "first periodStart", firstPeriod["periodStart"], "2026-10-11")
+	assertField(t, "first periodEnd", firstPeriod["periodEnd"], "2026-10-16")
+	assertField(t, "first label", firstPeriod["label"], "Week 2026-10-11 - 2026-10-16")
 
 	second := comments[1].(map[string]any)
 	assertField(t, "second planItemId", second["planItemId"], successor)
-	assertField(t, "second label", second["sourcePeriod"].(map[string]any)["label"], "Week 2026-10-19 - 2026-10-25")
+	assertField(t, "second label", second["sourcePeriod"].(map[string]any)["label"], "Week 2026-10-18 - 2026-10-23")
 }
 
 func TestListCommentsKeepsCommentsPinnedToOriginal(t *testing.T) {
@@ -146,7 +146,7 @@ func TestListCommentsKeepsCommentsPinnedToOriginal(t *testing.T) {
 	}
 	assertField(t, "content", comments[0].(map[string]any)["content"], "Original note")
 	assertField(t, "label", comments[0].(map[string]any)["sourcePeriod"].(map[string]any)["label"],
-		"Week 2026-10-12 - 2026-10-18")
+		"Week 2026-10-11 - 2026-10-16")
 }
 
 func TestListCommentsLabelsMonthPeriods(t *testing.T) {

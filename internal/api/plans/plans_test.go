@@ -98,7 +98,7 @@ func TestPlansRejectsInvalidScope(t *testing.T) {
 func TestPlansWeekWithoutPlanIsEmpty(t *testing.T) {
 	h := newHarness(t)
 
-	status, body := decode(t, h.do(http.MethodGet, "/api/plans?scope=week&date=" + q(wireDate("2026-10-15")), "", testPassword))
+	status, body := decode(t, h.do(http.MethodGet, "/api/plans?scope=week&date="+q(wireDate("2026-10-15")), "", testPassword))
 	if status != http.StatusOK {
 		t.Fatalf("status = %d", status)
 	}
@@ -116,12 +116,12 @@ func TestPlansWeekReturnsPlanWithItems(t *testing.T) {
 	h.seedItem(itemSeed{planID: planID, text: "Task 1", position: 1})
 	h.seedItem(itemSeed{planID: planID, text: "Task 2", status: "done", projectScope: "personal", position: 2})
 
-	status, body := decode(t, h.do(http.MethodGet, "/api/plans?scope=week&date=" + q(wireDate("2026-10-15")), "", testPassword))
+	status, body := decode(t, h.do(http.MethodGet, "/api/plans?scope=week&date="+q(wireDate("2026-10-15")), "", testPassword))
 	if status != http.StatusOK {
 		t.Fatalf("status = %d", status)
 	}
 	plan := body["plan"].(map[string]any)
-	if plan["scope"] != "week" || plan["periodStart"] != "2026-10-12" || plan["periodEnd"] != "2026-10-18" {
+	if plan["scope"] != "week" || plan["periodStart"] != "2026-10-11" || plan["periodEnd"] != "2026-10-16" {
 		t.Fatalf("plan = %v", plan)
 	}
 	rows := items(t, body)
@@ -143,7 +143,7 @@ func TestPlansIncludesFulfillmentCount(t *testing.T) {
 	h.seedPlanReference(e2, item1)
 	h.seedPlanReference(e3, item2)
 
-	status, body := decode(t, h.do(http.MethodGet, "/api/plans?scope=week&date=" + q(wireDate("2026-10-15")), "", testPassword))
+	status, body := decode(t, h.do(http.MethodGet, "/api/plans?scope=week&date="+q(wireDate("2026-10-15")), "", testPassword))
 	if status != http.StatusOK {
 		t.Fatalf("status = %d", status)
 	}
@@ -198,7 +198,7 @@ func TestPlansReportsFetchErrorOnDatabaseFailure(t *testing.T) {
 	h := newHarness(t)
 	h.breakDB()
 
-	status, body := decode(t, h.do(http.MethodGet, "/api/plans?scope=month&month=" + q(wireMonth("2026-10")), "", testPassword))
+	status, body := decode(t, h.do(http.MethodGet, "/api/plans?scope=month&month="+q(wireMonth("2026-10")), "", testPassword))
 	if status != http.StatusInternalServerError {
 		t.Fatalf("status = %d", status)
 	}
@@ -222,7 +222,7 @@ func TestPlansMonthByKey(t *testing.T) {
 	h := newHarness(t)
 	h.seedPlan("month", "2026-10-01", "2026-10-31", ptr("2026-10"))
 
-	status, body := decode(t, h.do(http.MethodGet, "/api/plans?scope=month&month=" + q(wireMonth("2026-10")), "", testPassword))
+	status, body := decode(t, h.do(http.MethodGet, "/api/plans?scope=month&month="+q(wireMonth("2026-10")), "", testPassword))
 	if status != http.StatusOK {
 		t.Fatalf("status = %d", status)
 	}
@@ -236,7 +236,7 @@ func TestPlansMonthByDate(t *testing.T) {
 	h := newHarness(t)
 	planID := h.seedPlan("month", "2026-10-01", "2026-10-31", ptr("2026-10"))
 
-	status, body := decode(t, h.do(http.MethodGet, "/api/plans?scope=month&date=" + q(wireDate("2026-10-15")), "", testPassword))
+	status, body := decode(t, h.do(http.MethodGet, "/api/plans?scope=month&date="+q(wireDate("2026-10-15")), "", testPassword))
 	if status != http.StatusOK {
 		t.Fatalf("status = %d", status)
 	}
@@ -252,7 +252,7 @@ func TestPlansSortsItemsByPosition(t *testing.T) {
 	h.seedItem(itemSeed{planID: planID, text: "First", position: 1})
 	h.seedItem(itemSeed{planID: planID, text: "Second", position: 2})
 
-	status, body := decode(t, h.do(http.MethodGet, "/api/plans?scope=week&date=" + q(wireDate("2026-10-15")), "", testPassword))
+	status, body := decode(t, h.do(http.MethodGet, "/api/plans?scope=week&date="+q(wireDate("2026-10-15")), "", testPassword))
 	if status != http.StatusOK {
 		t.Fatalf("status = %d", status)
 	}
@@ -272,7 +272,7 @@ func TestPlansGroupsByPriorityThenPosition(t *testing.T) {
 	h.seedItem(itemSeed{planID: planID, text: "High first", priority: "high", position: 1})
 	h.seedItem(itemSeed{planID: planID, text: "Normal first", priority: "normal", position: 1})
 
-	status, body := decode(t, h.do(http.MethodGet, "/api/plans?scope=week&date=" + q(wireDate("2026-10-15")), "", testPassword))
+	status, body := decode(t, h.do(http.MethodGet, "/api/plans?scope=week&date="+q(wireDate("2026-10-15")), "", testPassword))
 	if status != http.StatusOK {
 		t.Fatalf("status = %d", status)
 	}
@@ -290,7 +290,7 @@ func TestPlansQuadrantFlagsDoNotAffectOrdering(t *testing.T) {
 	h.seedItem(itemSeed{planID: planID, text: "High unflagged", priority: "high", position: 2})
 	h.seedItem(itemSeed{planID: planID, text: "Normal flagged", priority: "normal", isImportant: true, position: 3})
 
-	status, body := decode(t, h.do(http.MethodGet, "/api/plans?scope=week&date=" + q(wireDate("2026-10-15")), "", testPassword))
+	status, body := decode(t, h.do(http.MethodGet, "/api/plans?scope=week&date="+q(wireDate("2026-10-15")), "", testPassword))
 	if status != http.StatusOK {
 		t.Fatalf("status = %d", status)
 	}
@@ -317,7 +317,7 @@ func TestPlansIncludesCommentCount(t *testing.T) {
 	h.seedComment(withComments, "first", nil, fixtureTime)
 	h.seedComment(withComments, "second", ptr("agent"), fixtureTime)
 
-	status, body := decode(t, h.do(http.MethodGet, "/api/plans?scope=week&date=" + q(wireDate("2026-10-15")), "", testPassword))
+	status, body := decode(t, h.do(http.MethodGet, "/api/plans?scope=week&date="+q(wireDate("2026-10-15")), "", testPassword))
 	if status != http.StatusOK {
 		t.Fatalf("status = %d", status)
 	}
@@ -337,7 +337,7 @@ func TestPlansAggregatesCommentCountsAcrossDeferralChain(t *testing.T) {
 	h.seedComment(original, "ancestor note", nil, fixtureTime)
 	h.seedComment(successor, "successor note", nil, fixtureTime)
 
-	status, body := decode(t, h.do(http.MethodGet, "/api/plans?scope=week&date=" + q(wireDate("2026-10-15")), "", testPassword))
+	status, body := decode(t, h.do(http.MethodGet, "/api/plans?scope=week&date="+q(wireDate("2026-10-15")), "", testPassword))
 	if status != http.StatusOK {
 		t.Fatalf("status = %d", status)
 	}
@@ -355,7 +355,7 @@ func TestPlansWeekShapeHasNoMonthKeys(t *testing.T) {
 	planID := h.seedPlan("week", "2026-10-12", "2026-10-18", nil)
 	h.seedItem(itemSeed{planID: planID, text: "Task 1"})
 
-	status, body := decode(t, h.do(http.MethodGet, "/api/plans?scope=week&date=" + q(wireDate("2026-10-15")), "", testPassword))
+	status, body := decode(t, h.do(http.MethodGet, "/api/plans?scope=week&date="+q(wireDate("2026-10-15")), "", testPassword))
 	if status != http.StatusOK {
 		t.Fatalf("status = %d", status)
 	}

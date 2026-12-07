@@ -54,8 +54,8 @@ func TestGetPlanItemReturnsPeriodAndDeferralChain(t *testing.T) {
 	period := body["period"].(map[string]any)
 	assertField(t, "period id", period["id"], plan3)
 	assertField(t, "period scope", period["scope"], "week")
-	assertField(t, "period start", period["periodStart"], "2026-10-19")
-	assertField(t, "period end", period["periodEnd"], "2026-10-25")
+	assertField(t, "period start", period["periodStart"], "2026-10-18")
+	assertField(t, "period end", period["periodEnd"], "2026-10-23")
 
 	chain := body["deferralChain"].([]any)
 	want := []any{float64(item30), float64(item20), float64(item10)}

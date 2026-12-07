@@ -20,6 +20,7 @@ import (
 	"github.com/dev-zapi/weekly-reporter/internal/api/jsstr"
 	"github.com/dev-zapi/weekly-reporter/internal/api/respond"
 	"github.com/dev-zapi/weekly-reporter/internal/db"
+	"github.com/dev-zapi/weekly-reporter/internal/periods"
 	"github.com/dev-zapi/weekly-reporter/internal/wiretime"
 )
 
@@ -174,7 +175,13 @@ func listHandler(deps Deps) http.HandlerFunc {
 
 		if len(filterTags) == 0 {
 			if weekStartRaw != "" && weekEndRaw != "" {
-				// 边界 = 精确时刻：起始日的 00:00（含）到结束日 00:00 + 24h（不含）。
+				// Sunday-Friday report periods also include the preceding Saturday.
+				startDate := weekStart.Format("2006-01-02")
+				endDate := weekEnd.Format("2006-01-02")
+				if eventStart := periods.EventWindowStart(startDate, endDate); eventStart != startDate {
+					weekStart, _ = time.ParseInLocation("2006-01-02", eventStart, weekStart.Location())
+				}
+				// Calendar-day bounds use each caller-provided offset.
 				params.WeekFilter = int64(1)
 				params.WeekStart, _ = calendarDayWindow(weekStart)
 				_, params.WeekEnd = calendarDayWindow(weekEnd)

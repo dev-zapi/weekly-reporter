@@ -115,7 +115,7 @@ func DefaultCorpus() (*Corpus, error) {
 	return LoadCorpus(assets.Migrations)
 }
 
-// Len 返回冻结头部条目数（当前生产库为 41）。
+// Len returns the number of migration entries in the current journal.
 func (c *Corpus) Len() int { return len(c.entries) }
 
 // Dialect 返回 journal 方言。

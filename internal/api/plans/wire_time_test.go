@@ -40,7 +40,7 @@ func assertInvalidInstant(t *testing.T, body map[string]any, name, code string) 
 
 func TestPlansWeekDateAcceptsOffsetInstant(t *testing.T) {
 	h := newHarness(t)
-	planID := h.seedPlan("week", "2026-11-02", "2026-11-08", nil)
+	planID := h.seedPlan("week", "2026-11-01", "2026-11-06", nil)
 
 	status, body := decode(t, h.do(http.MethodGet,
 		"/api/plans?scope=week&date="+q(wireDate("2026-11-03")), "", testPassword))
@@ -56,8 +56,8 @@ func TestPlansWeekDateAcceptsOffsetInstant(t *testing.T) {
 // would align to the previous week; the request offset must win.
 func TestPlansWeekAlignsInRequestOffsetNotUTC(t *testing.T) {
 	h := newHarness(t)
-	planID := h.seedPlan("week", "2026-11-02", "2026-11-08", nil)
-	h.seedPlan("week", "2026-10-26", "2026-11-01", nil)
+	planID := h.seedPlan("week", "2026-11-01", "2026-11-06", nil)
+	h.seedPlan("week", "2026-10-25", "2026-10-30", nil)
 
 	status, body := decode(t, h.do(http.MethodGet,
 		"/api/plans?scope=week&date="+q("2026-11-02T00:00:00+08:00"), "", testPassword))
@@ -72,10 +72,10 @@ func TestPlansWeekAlignsInRequestOffsetNotUTC(t *testing.T) {
 
 func TestPlansWeekPairAcceptsOffsetInstants(t *testing.T) {
 	h := newHarness(t)
-	planID := h.seedPlan("week", "2026-11-02", "2026-11-08", nil)
+	planID := h.seedPlan("week", "2026-11-01", "2026-11-06", nil)
 
 	status, body := decode(t, h.do(http.MethodGet,
-		"/api/plans?scope=week&weekStart="+q(wireDate("2026-11-02"))+"&weekEnd="+q(wireDate("2026-11-08")),
+		"/api/plans?scope=week&weekStart="+q(wireDate("2026-11-01"))+"&weekEnd="+q(wireDate("2026-11-06")),
 		"", testPassword))
 	if status != http.StatusOK {
 		t.Fatalf("status = %d, body = %v", status, body)
@@ -87,9 +87,9 @@ func TestPlansWeekPairAcceptsOffsetInstants(t *testing.T) {
 
 func TestPlansWeekPairNormalizesWithRequestOffset(t *testing.T) {
 	h := newHarness(t)
-	planID := h.seedPlan("week", "2026-11-02", "2026-11-08", nil)
+	planID := h.seedPlan("week", "2026-11-01", "2026-11-06", nil)
 
-	// Wednesday .. Tuesday : must canonicalize to the containing Monday week.
+	// Wednesday .. Tuesday : normalize to the containing Sunday-Friday period.
 	status, body := decode(t, h.do(http.MethodGet,
 		"/api/plans?scope=week&weekStart="+q(wireDate("2026-11-04"))+"&weekEnd="+q(wireDate("2026-11-10")),
 		"", testPassword))
@@ -231,11 +231,10 @@ func TestPlansMonthByDateAcceptsOffsetInstant(t *testing.T) {
 	}
 }
 
-// A Sunday midnight at -05:00 stays in that offset's calendar: it belongs to
-// the Monday-start week that began six days earlier.
-func TestPlansWeekNegativeOffsetSundayAlignsToPreviousWeek(t *testing.T) {
+// Sunday midnight at -05:00 stays in its offset calendar and starts the period.
+func TestPlansWeekNegativeOffsetSundayStartsPeriod(t *testing.T) {
 	h := newHarness(t)
-	planID := h.seedPlan("week", "2026-10-26", "2026-11-01", nil)
+	planID := h.seedPlan("week", "2026-11-01", "2026-11-06", nil)
 
 	status, body := decode(t, h.do(http.MethodGet,
 		"/api/plans?scope=week&date="+q("2026-11-01T00:00:00-05:00"), "", testPassword))
@@ -244,6 +243,20 @@ func TestPlansWeekNegativeOffsetSundayAlignsToPreviousWeek(t *testing.T) {
 	}
 	if body["plan"].(map[string]any)["id"].(float64) != float64(planID) {
 		t.Fatalf("plan id = %v, want %d", body["plan"].(map[string]any)["id"], planID)
+	}
+}
+
+func TestPlansSaturdayResolvesToFollowingPeriod(t *testing.T) {
+	h := newHarness(t)
+	planID := h.seedPlan("week", "2026-11-08", "2026-11-13", nil)
+
+	status, body := decode(t, h.do(http.MethodGet,
+		"/api/plans?scope=week&date="+q(wireDate("2026-11-07")), "", testPassword))
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, body = %v", status, body)
+	}
+	if body["plan"].(map[string]any)["id"].(float64) != float64(planID) {
+		t.Fatalf("Saturday resolved to plan %v, want %d", body["plan"], planID)
 	}
 }
 
@@ -309,7 +322,7 @@ func TestCreatePlanItemEnsuresWeekPlanFromOffsetInstants(t *testing.T) {
 	if err := h.sqlDB.QueryRow(`SELECT scope, period_start, period_end FROM period_plans`).Scan(&scope, &start, &end); err != nil {
 		t.Fatal(err)
 	}
-	if scope != "week" || start != "2026-11-02" || end != "2026-11-08" {
+	if scope != "week" || start != "2026-11-01" || end != "2026-11-06" {
 		t.Fatalf("plan = %s %s %s", scope, start, end)
 	}
 }

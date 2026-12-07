@@ -10,6 +10,10 @@ status: accepted
 
 ## Considered Options
 
+The 41-entry migration baseline remains immutable. ADR-0041 adds entry 42 and
+requires existing databases to run `wr db migrate` before serving with the new
+binary; the startup verifier then requires the current 42/42 head.
+
 - **字节兼容复刻 drizzle applier**（Option A）：为 16 位旧哈希与光标语义付出长期维护，换来的只是「Go 也能跑迁移」而无新价值。
 - **golang-migrate / goose**：各建第二账本（`schema_migrations` / `goose_db_version`），违背唯一账本与零迁移原则，且 goose 要求 SQL 注解格式。
 - **长期继续 drizzle-kit generate**：为生成 SQL 永久维护一份与 sqlc 并行的 TS schema 副本，漂移负担自担。

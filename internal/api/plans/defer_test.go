@@ -42,7 +42,7 @@ func TestDeferWeekItemToNextWeek(t *testing.T) {
 	).Scan(&week2ID, &week2Start, &week2End); err != nil {
 		t.Fatal(err)
 	}
-	if week2Start != "2026-10-19" || week2End != "2026-10-25" {
+	if week2Start != "2026-10-18" || week2End != "2026-10-23" {
 		t.Fatalf("next week = %s..%s", week2Start, week2End)
 	}
 	assertField(t, "periodPlanId", body["periodPlanId"], week2ID)

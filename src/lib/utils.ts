@@ -1,6 +1,7 @@
 import { clsx, type ClassValue } from "clsx"
 import { twMerge } from "tailwind-merge"
-import { format, startOfWeek, endOfWeek } from "date-fns"
+import { endOfDay, format } from "date-fns"
+import { getWeekPeriodRange } from './periods'
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
@@ -11,8 +12,9 @@ export function formatDate(date: Date): string {
 }
 
 export function getWeekRange(date: Date): { start: Date; end: Date } {
-  const start = startOfWeek(date, { weekStartsOn: 1 })
-  const end = endOfWeek(date, { weekStartsOn: 1 })
+  const range = getWeekPeriodRange(date)
+  const start = new Date(`${range.start}T00:00:00`)
+  const end = endOfDay(new Date(`${range.end}T00:00:00`))
   return { start, end }
 }
 

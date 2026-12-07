@@ -649,6 +649,34 @@ func TestPreviewFoldsWeekBoundsByRequestOffset(t *testing.T) {
 	}
 }
 
+func TestPreviewIncludesPreviousSaturdayForSundayFridayPeriod(t *testing.T) {
+	h := newHarness(t)
+	loc := time.FixedZone("+08:00", 8*60*60)
+	saturday := time.Date(2024, 1, 6, 12, 0, 0, 0, loc)
+	sunday := time.Date(2024, 1, 7, 0, 0, 0, 0, loc)
+	friday := time.Date(2024, 1, 12, 23, 59, 59, 0, loc)
+	followingSaturday := time.Date(2024, 1, 13, 0, 0, 0, 0, loc)
+
+	h.seedEvent(saturday.Unix(), "manual", "PRECEDING_SATURDAY", "")
+	h.seedEvent(sunday.Unix(), "manual", "PERIOD_SUNDAY", "")
+	h.seedEvent(friday.Unix(), "manual", "PERIOD_FRIDAY", "")
+	h.seedEvent(followingSaturday.Unix(), "manual", "FOLLOWING_SATURDAY", "")
+
+	rec := h.do(http.MethodPost, "/api/reports/preview",
+		`{"weekStart":"2024-01-07T00:00:00+08:00","weekEnd":"2024-01-12T00:00:00+08:00"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	for _, want := range []string{"PRECEDING_SATURDAY", "PERIOD_SUNDAY", "PERIOD_FRIDAY"} {
+		if !contains(rec.Body.String(), want) {
+			t.Fatalf("body = %s, want %q included", rec.Body.String(), want)
+		}
+	}
+	if contains(rec.Body.String(), "FOLLOWING_SATURDAY") {
+		t.Fatalf("body = %s, following Saturday must belong to the next period", rec.Body.String())
+	}
+}
+
 // 周期键的存储与响应保持 date-only 文本：带偏移的入参只影响窗口，不改变键。
 func TestCreateStoresDateOnlyPeriodKeys(t *testing.T) {
 	h := newHarness(t)

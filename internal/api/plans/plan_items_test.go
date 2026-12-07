@@ -206,7 +206,7 @@ func TestCreatePlanItemEnsuresWeekPlan(t *testing.T) {
 	h := newHarness(t)
 
 	status, body := decode(t, h.do(http.MethodPost, "/api/plan-items",
-		`{"scope":"week","weekStart":"2026-10-12T00:00:00+08:00","weekEnd":"2026-10-18T00:00:00+08:00","text":"Task"}`, testPassword))
+		`{"scope":"week","weekStart":"2026-10-11T00:00:00+08:00","weekEnd":"2026-10-16T00:00:00+08:00","text":"Task"}`, testPassword))
 	if status != http.StatusCreated {
 		t.Fatalf("status = %d, body = %v", status, body)
 	}
@@ -222,7 +222,7 @@ func TestCreatePlanItemEnsuresWeekPlan(t *testing.T) {
 	if err := h.sqlDB.QueryRow(`SELECT scope, period_start, period_end FROM period_plans`).Scan(&scope, &start, &end); err != nil {
 		t.Fatal(err)
 	}
-	if scope != "week" || start != "2026-10-12" || end != "2026-10-18" {
+	if scope != "week" || start != "2026-10-11" || end != "2026-10-16" {
 		t.Fatalf("plan = %s %s %s", scope, start, end)
 	}
 }

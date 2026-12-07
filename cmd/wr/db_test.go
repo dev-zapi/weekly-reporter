@@ -16,7 +16,7 @@ import (
 )
 
 // seedFrozenDB 在临时 XDG_DATA_HOME 下造一个“已冻结到头部”的库：
-// 账本 41 行齐全，业务表不建——db migrate 的判定只看账本前缀，不看业务 schema。
+// 账本已到当前语料头部，业务表不建——db migrate 的判定只看账本前缀，不看业务 schema。
 func seedFrozenDB(t *testing.T) (dataHome, dbPath string) {
 	t.Helper()
 	corpus, err := migrate.DefaultCorpus()
@@ -73,8 +73,8 @@ func TestRunDBMigrateNoOpOnFrozenDatabase(t *testing.T) {
 	if !strings.Contains(stdout.String(), "no-op") {
 		t.Fatalf("no-op 应明说未写入任何行，实际 stdout=%q", stdout.String())
 	}
-	if n := ledgerCount(t, dbPath); n != 41 {
-		t.Fatalf("冻结库账本行数应保持 41，实际 %d", n)
+	if n := ledgerCount(t, dbPath); n != 42 {
+		t.Fatalf("冻结库账本行数应保持 42，实际 %d", n)
 	}
 }
 
@@ -98,7 +98,7 @@ func TestRunDBMigrateFailsClosedOnTamperedLedger(t *testing.T) {
 	if !strings.Contains(stderr.String(), "账本校验失败") {
 		t.Fatalf("应输出账本校验失败，实际 stderr=%q", stderr.String())
 	}
-	if n := ledgerCount(t, dbPath); n != 41 {
+	if n := ledgerCount(t, dbPath); n != 42 {
 		t.Fatalf("fail closed 时账本不应被改动，实际 %d 行", n)
 	}
 }
