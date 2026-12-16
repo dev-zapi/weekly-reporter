@@ -83,14 +83,14 @@ projects out the payload fields you do not need:
 | `--part` | Variant fields kept | Use when |
 |---|---|---|
 | `both` (default) | everything | you want the whole body |
-| `meta` | all except `sourceDraft` and `finalContent` | you only need ids, statuses, `sourceRevision`, template/style provenance |
+| `meta` | all except `sourceDraft` and `finalContent` | you only need ids, statuses, `sourceRevision`, `finalRevision`, template/style provenance |
 | `draft` / `source` | all except `finalContent` | you need the source draft text |
 | `final` | all except `sourceDraft` | you need the adopted final text |
 
 The selected projection prints verbatim, so drafts and finals stay reachable at
 `variants[].sourceDraft` / `variants[].finalContent` in every mode. `--part meta`
-is the cheap read that still carries `sourceRevision` for a later `save-final`
-conflict check. Report instants are the API's own ISO strings; the client never
+keeps both `sourceRevision` and `finalRevision` for later `save-final`
+conflict checks. Report instants are the API's own ISO strings; the client never
 reformats them.
 
 Ids are **strict digits**: pass the numeric id exactly as it appears in the
@@ -148,7 +148,7 @@ which finals must be rewritten before the report goes out.
 ```bash
 wrp reports save-final <id> --variant leadership|personal \
   (--content <text> | --file <path>) [--source-revision <n>] \
-  [--template-id <id>] [--ai-style-key <key>]
+  [--expected-final-revision <n>] [--template-id <id>] [--ai-style-key <key>]
 ```
 
 Prefer `--file` for anything longer than one line; shell quoting mangles
@@ -160,6 +160,20 @@ draft, never retry blindly. `--template-id` / `--ai-style-key` snapshot the
 template and AI style onto the variant, mirroring what proposal acceptance
 records; pass the ones the content was actually written with. Omitted, they
 leave the variant's existing snapshots untouched.
+
+Pass `--expected-final-revision` with the reviewed audience's `finalRevision`
+(`0` for an audience without a final). A concurrent final write returns
+`409 FINAL_REVISION_CONFLICT`. Reload the draft and final, then preview and review
+again. On success, the `✓ final saved` line is followed by the server's JSON
+receipt when the server supplies it. Its `finalRevision` is the new revision,
+and `annotationImpact.review` and `annotationImpact.recovered` describe the
+actual effects of this save. If an expected final revision was supplied and the
+receipt is unavailable, the CLI exits nonzero with `RECEIPT_UNAVAILABLE`. Read
+back the selected final before considering a retry.
+
+For annotation-driven revisions, preview the candidate with
+[`annotations preview-impact`](annotations.md) and pass both reviewed revisions.
+Follow Flow C in the `writing-weekly-report` skill for approval and writeback.
 
 ```bash
 wrp reports delete <id> --confirm
@@ -194,6 +208,7 @@ supplies one. `fix` names the actionable next step. Exit codes stay `0`/`1`/`3`.
 | `null` / message starts `cannot reach` | Server not running, or wrong port | start the server, or set `WEEKLY_REPORTER_BASE_URL` |
 | `404` `NOT_FOUND` | Bad id | confirm it with `wrp reports list` |
 | `409` `SOURCE_REVISION_CONFLICT` | Draft changed since you read it | re-read `show`, rebuild the final from the current draft |
+| `409` `FINAL_REVISION_CONFLICT` | Final changed since review | re-read `show`, review the new preview, and renew approval |
 | `409` `AUDIT_RECORD_REQUIRED` | Delete blocked by an accepted-proposal audit trail | keep the report; archive its sessions in the app if needed |
 | `400` `VALIDATION_ERROR` | Bad dates, empty title, `weekStart` after `weekEnd` | fix the input and retry |
 
