@@ -18,7 +18,8 @@ export interface AnchorResolution extends Partial<AnchorLocation> {
   candidates?: AnchorLocation[]
 }
 
-interface AnnotationImpactItem {
+export interface AnnotationImpactItem {
+  id: number
   number: string
   status: 'open' | 'resolved'
   revision: number

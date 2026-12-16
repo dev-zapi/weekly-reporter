@@ -1,8 +1,8 @@
 -- name: CreateAgentFinalProposal :one
 INSERT INTO agent_final_proposals (
-    session_id, turn_id, writing_material_id, report_id, variant_id, audience, source_revision, content, summary_json, created_at
+    session_id, turn_id, writing_material_id, report_id, variant_id, audience, source_revision, content, summary_json, created_at, annotation_handling_json
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(turn_id) DO NOTHING
 RETURNING *;
 

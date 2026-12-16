@@ -32,6 +32,7 @@ type AgentFinalProposal struct {
 	ReviewedAt             *int64  `json:"reviewed_at"`
 	AdoptedBaselineContent *string `json:"adopted_baseline_content"`
 	AdoptionReceiptJson    *string `json:"adoption_receipt_json"`
+	AnnotationHandlingJson string  `json:"annotation_handling_json"`
 }
 
 type AgentPendingChange struct {

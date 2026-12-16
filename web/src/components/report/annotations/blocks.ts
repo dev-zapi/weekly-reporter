@@ -120,3 +120,10 @@ export function findReportBlock(root: HTMLElement, node: Node | null): HTMLEleme
   const block = origin?.closest<HTMLElement>('[data-report-block]')
   return block && root.contains(block) ? block : null
 }
+
+export function getReportBlockElement(root: HTMLElement, block: ReportBlock): HTMLElement | undefined {
+  return [...root.querySelectorAll<HTMLElement>('[data-report-block]')].find((element) => {
+    const current = blockForElement(element)
+    return current.index === block.index && current.id === block.id
+  })
+}

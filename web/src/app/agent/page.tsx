@@ -799,9 +799,11 @@ function WriteReceiptCard({ value, path, disabled, onReceipt }: {
     'plans.create': 'Plan item',
     'plan_comments.add': 'Plan item comment',
     'reports.create': 'Weekly report',
+    'report_annotations.reply': 'Annotation reply',
   }[value.operation]
   const content = value.operation === 'reports.create' ? value.result.title
-    : value.operation === 'plans.create' ? value.result.text : value.result.content
+    : value.operation === 'plans.create' ? value.result.text
+      : value.operation === 'report_annotations.reply' ? value.result.body : value.result.content
 
   async function undo() {
     setUndoing(true)
@@ -825,6 +827,11 @@ function WriteReceiptCard({ value, path, disabled, onReceipt }: {
         {eventTime && <time className={styles.evidence} dateTime={eventTime}>{formatSystemDateTime(eventTime)}</time>}
         {value.operation === 'plan_comments.add' && <p className={styles.evidence}>Plan item #{value.result.planItemId}</p>}
         {value.operation === 'reports.create' && <p className={styles.evidence}>{value.result.weekStart} – {value.result.weekEnd}</p>}
+        {value.operation === 'report_annotations.reply' && (
+          <Link className={styles.evidence} to={`/reports/${value.result.reportId}?audience=${value.result.audience}&annotation=${value.result.number}&reply=${value.resourceId}`}>
+            Annotation {value.result.number} · {value.result.audience}
+          </Link>
+        )}
       </div>
       <p>{value.operation === 'reports.create' && !value.undoneAt
         ? <Link to={`/reports/${value.resourceId}`}>{content}</Link>

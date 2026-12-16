@@ -27,7 +27,7 @@ CREATE TABLE agent_final_proposals (
     reviewed_at INTEGER,
     adopted_baseline_content TEXT,
     adoption_receipt_json TEXT
-);
+, annotation_handling_json TEXT NOT NULL DEFAULT '[]');
 
 CREATE TABLE agent_pending_changes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

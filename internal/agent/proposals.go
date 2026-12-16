@@ -2,9 +2,12 @@ package agent
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/dev-zapi/weekly-reporter/internal/aiclient"
@@ -17,7 +20,7 @@ const proposeFinalReport = "propose_final_report"
 
 var finalProposalTool = aiclient.Tool{
 	Name:        proposeFinalReport,
-	Description: "Submit the complete Markdown candidate and a short summary for user review. Use the exact report, audience and receipt ID in the writing materials. Call this tool once per turn.",
+	Description: "Submit the complete Markdown candidate and a short summary for user review. Use the exact report, audience and receipt ID in the writing materials. Call this tool once per turn. Include the requested annotation actions for adoption, using the annotation IDs and revisions returned by report_annotations.",
 	Parameters: json.RawMessage(`{
 	  "type":"object","additionalProperties":false,
 	  "required":["reportId","audience","receiptId","content","summary"],
@@ -26,16 +29,31 @@ var finalProposalTool = aiclient.Tool{
 	    "audience":{"type":"string","enum":["leadership","personal"]},
 	    "receiptId":{"type":"integer","minimum":1},
 	    "content":{"type":"string","minLength":1},
-	    "summary":{"type":"array","items":{"type":"string"}}
+	    "summary":{"type":"array","items":{"type":"string"}},
+	    "annotationHandling":{"type":"array","items":{
+	      "type":"object","additionalProperties":false,"required":["annotationId","expectedRevision","action"],
+	      "properties":{
+	        "annotationId":{"type":"integer","minimum":1},
+	        "expectedRevision":{"type":"integer","minimum":1},
+	        "action":{"type":"string","enum":["resolve","reanchor","resolve_and_reanchor"]},
+	        "anchor":{"type":"object","additionalProperties":false,"description":"Select an exact quote with optional context in the candidate, or its blockIndex and blockId with optional code-point start and end.","properties":{
+	          "blockIndex":{"type":"integer","minimum":0},"blockId":{"type":"string"},
+	          "start":{"type":"integer","minimum":0},"end":{"type":"integer","minimum":1},
+	          "exact":{"type":"string"},"prefix":{"type":"string"},"suffix":{"type":"string"}
+	        }},
+	        "reply":{"type":"string","minLength":1}
+	      }
+	    }}
 	  }
 	}`),
 }
 
 var (
-	ErrProposalReviewed = errors.New("The proposal has already been reviewed.")
-	errProposalLimit    = errors.New("Only one final proposal is allowed per turn.")
-	errWritingScope     = errors.New("Use the writing material receipt for this report and audience.")
-	errEmptySourceDraft = errors.New("The selected audience has no source draft to use for a final proposal.")
+	ErrAnnotationReviewConflict = errors.New("The reviewed annotations changed or an action cannot be applied. Review the updated annotations before adopting.")
+	ErrProposalReviewed         = errors.New("The proposal has already been reviewed.")
+	errProposalLimit            = errors.New("Only one final proposal is allowed per turn.")
+	errWritingScope             = errors.New("Use the writing material receipt for this report and audience.")
+	errEmptySourceDraft         = errors.New("The selected audience has no source draft to use for a final proposal.")
 )
 
 type ProposalRef struct {
@@ -50,16 +68,18 @@ type ProposalRef struct {
 
 type ProposalReview struct {
 	ProposalRef
-	Content          string                   `json:"content"`
-	Summary          []string                 `json:"summary"`
-	CreatedAt        int64                    `json:"createdAt"`
-	ReviewedAt       *int64                   `json:"reviewedAt,omitempty"`
-	WritingMaterial  WritingMaterialReceipt   `json:"writingMaterial"`
-	BaselineContent  string                   `json:"baselineContent"`
-	FinalRevision    int64                    `json:"finalRevision"`
-	SourceChanged    bool                     `json:"sourceChanged"`
-	AnnotationImpact reportannotations.Impact `json:"annotationImpact"`
-	DirectEdits      []FinalDirectEdit        `json:"directEdits,omitempty"`
+	Content                 string                                 `json:"content"`
+	Summary                 []string                               `json:"summary"`
+	CreatedAt               int64                                  `json:"createdAt"`
+	ReviewedAt              *int64                                 `json:"reviewedAt,omitempty"`
+	WritingMaterial         WritingMaterialReceipt                 `json:"writingMaterial"`
+	BaselineContent         string                                 `json:"baselineContent"`
+	FinalRevision           int64                                  `json:"finalRevision"`
+	SourceChanged           bool                                   `json:"sourceChanged"`
+	AnnotationImpact        reportannotations.Impact               `json:"annotationImpact"`
+	AnnotationReview        []reportannotations.ProposalAnnotation `json:"annotationReview,omitempty"`
+	AnnotationReviewVersion string                                 `json:"annotationReviewVersion,omitempty"`
+	DirectEdits             []FinalDirectEdit                      `json:"directEdits,omitempty"`
 }
 
 type FinalDirectEdit struct {
@@ -68,17 +88,21 @@ type FinalDirectEdit struct {
 }
 
 type ProposalAdoption struct {
-	Proposal         ProposalRef              `json:"proposal"`
-	Variant          *reports.VariantJSON     `json:"variant"`
-	AnnotationImpact reportannotations.Impact `json:"annotationImpact"`
+	Proposal                ProposalRef                            `json:"proposal"`
+	Variant                 *reports.VariantJSON                   `json:"variant"`
+	AnnotationImpact        reportannotations.Impact               `json:"annotationImpact"`
+	AnnotationReview        []reportannotations.ProposalAnnotation `json:"annotationReview,omitempty"`
+	AnnotationReviewVersion string                                 `json:"annotationReviewVersion,omitempty"`
+	AnnotationHandling      []reportannotations.Annotation         `json:"annotationHandling,omitempty"`
 }
 
 type finalProposalInput struct {
-	ReportID  int64    `json:"reportId"`
-	Audience  string   `json:"audience"`
-	ReceiptID int64    `json:"receiptId"`
-	Content   string   `json:"content"`
-	Summary   []string `json:"summary"`
+	ReportID           int64                        `json:"reportId"`
+	Audience           string                       `json:"audience"`
+	ReceiptID          int64                        `json:"receiptId"`
+	Content            string                       `json:"content"`
+	Summary            []string                     `json:"summary"`
+	AnnotationHandling []reportannotations.Handling `json:"annotationHandling,omitempty"`
 }
 
 func proposalRef(row db.AgentFinalProposal) ProposalRef {
@@ -99,6 +123,24 @@ func (s *Service) proposeFinal(ctx context.Context, prepared PreparedTurn, turn 
 		record.Error = errWritingScope.Error()
 		record.ErrorCode = "WRITING_MATERIAL_REQUIRED"
 		return nil
+	}
+	if len(input.AnnotationHandling) > 0 && (!annotationRequested(turn.Message) ||
+		!(annotationScope{ReportID: input.ReportID, Audience: input.Audience}).requestedBy(turn)) {
+		record.Error, record.ErrorCode = "Include annotation actions only for the requested report and audience.", "ANNOTATION_REQUEST_REQUIRED"
+		return nil
+	}
+	if err := reportannotations.ValidateHandling(input.AnnotationHandling); err != nil {
+		record.Error, record.ErrorCode = err.Error(), "INVALID_ANNOTATION_HANDLING"
+		return nil
+	}
+	for i := range input.AnnotationHandling {
+		if reply := input.AnnotationHandling[i].Reply; reply != nil {
+			*reply = strings.TrimSpace(*reply)
+		}
+	}
+	handling, err := json.Marshal(input.AnnotationHandling)
+	if err != nil {
+		return err
 	}
 	summary, err := json.Marshal(input.Summary)
 	if err != nil {
@@ -122,13 +164,14 @@ func (s *Service) proposeFinal(ctx context.Context, prepared PreparedTurn, turn 
 		if material.EmptySourceDraft || material.SourceRevision < 1 || reports.IsEmptySourceDraft(material.SourceDraft) {
 			return errEmptySourceDraft
 		}
-		if err := checkProposalSource(ctx, tx, material); err != nil {
+		if _, err := proposalVariant(ctx, tx, material); err != nil {
 			return err
 		}
 		row, err := tx.CreateAgentFinalProposal(ctx, db.CreateAgentFinalProposalParams{
 			SessionID: prepared.sessionID, TurnID: turn.ID, WritingMaterialID: material.ReceiptID,
 			ReportID: material.ReportID, VariantID: material.VariantID, Audience: material.Audience,
 			SourceRevision: material.SourceRevision, Content: input.Content, SummaryJson: string(summary), CreatedAt: s.now().UnixMilli(),
+			AnnotationHandlingJson: string(handling),
 		})
 		if errors.Is(err, sql.ErrNoRows) {
 			return errProposalLimit
@@ -161,15 +204,15 @@ func (s *Service) proposeFinal(ctx context.Context, prepared PreparedTurn, turn 
 	return nil
 }
 
-func checkProposalSource(ctx context.Context, tx *db.Queries, material WritingMaterialReceipt) error {
+func proposalVariant(ctx context.Context, tx *db.Queries, material WritingMaterialReceipt) (*reports.VariantJSON, error) {
 	variant, err := reports.GetReportVariant(ctx, tx, material.ReportID, material.Audience)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if variant == nil || material.VariantID != variant.ID || material.SourceRevision != variant.SourceRevision {
-		return reports.ErrSourceRevisionConflict
+		return variant, reports.ErrSourceRevisionConflict
 	}
-	return nil
+	return variant, nil
 }
 
 func (s *Service) ReviewProposal(ctx context.Context, sessionID, proposalID int64) (ProposalReview, error) {
@@ -197,6 +240,8 @@ func (s *Service) ReviewProposal(ctx context.Context, sessionID, proposalID int6
 			}
 			review.FinalRevision = adopted.Variant.FinalRevision
 			review.AnnotationImpact = adopted.AnnotationImpact
+			review.AnnotationReview = adopted.AnnotationReview
+			review.AnnotationReviewVersion = adopted.AnnotationReviewVersion
 			review.BaselineContent = *row.AdoptedBaselineContent
 			edits, err := tx.ListAgentFinalDirectEdits(ctx, row.ID)
 			if err != nil {
@@ -207,7 +252,7 @@ func (s *Service) ReviewProposal(ctx context.Context, sessionID, proposalID int6
 			}
 			return nil
 		}
-		if err := checkProposalSource(ctx, tx, material); err != nil {
+		if _, err := proposalVariant(ctx, tx, material); err != nil {
 			if !errors.Is(err, reports.ErrSourceRevisionConflict) {
 				return err
 			}
@@ -225,13 +270,39 @@ func (s *Service) ReviewProposal(ctx context.Context, sessionID, proposalID int6
 		}
 		review.FinalRevision = preview.FinalRevision
 		review.BaselineContent = preview.BaselineContent
-		review.AnnotationImpact = preview.AnnotationImpact
-		return nil
+		ledger, _, err := reviewProposalAnnotations(ctx, tx, row, preview.BaselineContent)
+		if err != nil {
+			return err
+		}
+		review.AnnotationReview = ledger
+		review.AnnotationReviewVersion, err = annotationReviewVersion(ledger)
+		review.AnnotationImpact = reportannotations.ProposalImpact(ledger, nil)
+		return err
 	})
 	return review, err
 }
 
-func (s *Service) AcceptProposal(ctx context.Context, sessionID, proposalID, expectedFinalRevision int64) (ProposalAdoption, error) {
+func reviewProposalAnnotations(ctx context.Context, tx *db.Queries, row db.AgentFinalProposal, baseline string) ([]reportannotations.ProposalAnnotation, []reportannotations.Handling, error) {
+	var actions []reportannotations.Handling
+	if err := json.Unmarshal([]byte(row.AnnotationHandlingJson), &actions); err != nil {
+		return nil, nil, err
+	}
+	ledger, err := reportannotations.ReviewProposalAnnotations(ctx, tx, row.VariantID, baseline, row.Content, actions)
+	return ledger, actions, err
+}
+
+func annotationReviewVersion(ledger []reportannotations.ProposalAnnotation) (string, error) {
+	if len(ledger) == 0 {
+		return "", nil
+	}
+	raw, err := json.Marshal(ledger)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("sha256:%x", sha256.Sum256(raw)), nil
+}
+
+func (s *Service) AcceptProposal(ctx context.Context, sessionID, proposalID, expectedFinalRevision int64, expectedAnnotationReviewVersion string) (ProposalAdoption, error) {
 	var adoption ProposalAdoption
 	err := s.queries.InImmediateTx(ctx, func(tx *db.Queries) error {
 		row, err := tx.GetAgentFinalProposal(ctx, db.GetAgentFinalProposalParams{SessionID: sessionID, ID: proposalID})
@@ -243,7 +314,7 @@ func (s *Service) AcceptProposal(ctx context.Context, sessionID, proposalID, exp
 			if err := json.Unmarshal([]byte(*row.AdoptionReceiptJson), &adoption); err != nil {
 				return err
 			}
-			if adoption.Variant.FinalRevision-1 != expectedFinalRevision {
+			if adoption.Variant.FinalRevision-1 != expectedFinalRevision || adoption.AnnotationReviewVersion != expectedAnnotationReviewVersion {
 				return ErrProposalReviewed
 			}
 			return nil
@@ -258,6 +329,28 @@ func (s *Service) AcceptProposal(ctx context.Context, sessionID, proposalID, exp
 			material.SourceRevision != row.SourceRevision || material.VariantID != row.VariantID {
 			return errWritingScope
 		}
+		variant, err := proposalVariant(ctx, tx, material)
+		if err != nil {
+			return err
+		}
+		if variant.FinalRevision != expectedFinalRevision {
+			return reports.ErrFinalRevisionConflict
+		}
+		baseline := ""
+		if variant.FinalContent != nil {
+			baseline = *variant.FinalContent
+		}
+		ledger, actions, err := reviewProposalAnnotations(ctx, tx, row, baseline)
+		if err != nil {
+			return err
+		}
+		version, err := annotationReviewVersion(ledger)
+		if err != nil {
+			return err
+		}
+		if version != expectedAnnotationReviewVersion || slices.ContainsFunc(ledger, func(item reportannotations.ProposalAnnotation) bool { return item.Conflict != "" }) {
+			return ErrAnnotationReviewConflict
+		}
 		now := s.now()
 		saved, err := reports.SaveFinalInTx(ctx, tx, reports.SaveFinalInput{
 			ReportID: row.ReportID, Audience: row.Audience, Content: row.Content,
@@ -268,7 +361,14 @@ func (s *Service) AcceptProposal(ctx context.Context, sessionID, proposalID, exp
 		if err != nil {
 			return err
 		}
-		adoption = ProposalAdoption{Proposal: proposalRef(row), Variant: saved.Variant, AnnotationImpact: saved.AnnotationImpact}
+		applied, err := reportannotations.ApplyHandling(ctx, tx, row.VariantID, row.Content, actions, annotationAuthor(row.SessionID, row.TurnID))
+		if err != nil {
+			return err
+		}
+		adoption = ProposalAdoption{
+			Proposal: proposalRef(row), Variant: saved.Variant, AnnotationImpact: reportannotations.ProposalImpact(ledger, applied),
+			AnnotationReview: ledger, AnnotationReviewVersion: version, AnnotationHandling: applied,
+		}
 		adoption.Proposal.Status = "accepted"
 		raw, err := json.Marshal(adoption)
 		if err != nil {

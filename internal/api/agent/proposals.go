@@ -7,6 +7,7 @@ import (
 
 	systemagent "github.com/dev-zapi/weekly-reporter/internal/agent"
 	"github.com/dev-zapi/weekly-reporter/internal/api/respond"
+	"github.com/dev-zapi/weekly-reporter/internal/reportannotations"
 	"github.com/dev-zapi/weekly-reporter/internal/reports"
 	"github.com/go-chi/chi/v5"
 )
@@ -26,13 +27,14 @@ func (h handlers) acceptProposal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input struct {
-		ExpectedFinalRevision *int64 `json:"expectedFinalRevision"`
+		ExpectedFinalRevision           *int64 `json:"expectedFinalRevision"`
+		ExpectedAnnotationReviewVersion string `json:"expectedAnnotationReviewVersion"`
 	}
 	if !decodeRequest(w, r, 2_000, &input) || input.ExpectedFinalRevision == nil || *input.ExpectedFinalRevision < 0 {
 		respond.Error(w, http.StatusBadRequest, "Provide the reviewed final revision.", "INVALID_AGENT_INPUT")
 		return
 	}
-	adoption, err := h.service.AcceptProposal(r.Context(), sessionID, proposalID, *input.ExpectedFinalRevision)
+	adoption, err := h.service.AcceptProposal(r.Context(), sessionID, proposalID, *input.ExpectedFinalRevision, input.ExpectedAnnotationReviewVersion)
 	writeProposalJSON(w, adoption, err)
 }
 
@@ -101,6 +103,17 @@ func writeProposalJSON(w http.ResponseWriter, data any, err error) {
 		respond.Error(w, http.StatusConflict, "The source draft changed. Read the new writing materials before drafting again.", "SOURCE_REVISION_CONFLICT")
 	case errors.Is(err, reports.ErrFinalRevisionConflict):
 		respond.Error(w, http.StatusConflict, "The final changed. Review the updated differences before adopting.", "FINAL_REVISION_CONFLICT")
+	case errors.Is(err, systemagent.ErrAnnotationReviewConflict),
+		errors.Is(err, reportannotations.ErrRevisionConflict),
+		errors.Is(err, reportannotations.ErrStatusConflict),
+		errors.Is(err, reportannotations.ErrMissingAnnotation),
+		errors.Is(err, reportannotations.ErrAnchorConflict),
+		errors.Is(err, reportannotations.ErrAmbiguousAnchor),
+		errors.Is(err, reportannotations.ErrInvalidAnchor),
+		errors.Is(err, reportannotations.ErrInvalidHandling),
+		errors.Is(err, reportannotations.ErrEmptyReply),
+		errors.Is(err, reportannotations.ErrInvalidRevision):
+		respond.Error(w, http.StatusConflict, err.Error(), "ANNOTATION_REVIEW_CONFLICT")
 	case errors.Is(err, systemagent.ErrProposalReviewed):
 		respond.Error(w, http.StatusConflict, err.Error(), "PROPOSAL_ALREADY_REVIEWED")
 	default:

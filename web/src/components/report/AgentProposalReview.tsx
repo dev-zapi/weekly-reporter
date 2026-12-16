@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import { sessionJSON, SessionRequestError, type ProposalRef } from '@/app/agent/api'
 import { Button } from '@/components/ui/button'
-import { ProposalDocumentViews } from '@/components/generation/ProposalReviewPanel'
+import { ProposalDocumentViews, type ProposalAnchorJump } from '@/components/generation/ProposalReviewPanel'
+import { ProposalAnnotationLedger, type ProposalAnnotation } from '@/components/report/annotations/ProposalAnnotationLedger'
 import { AnnotationImpactSummary } from '@/components/report/annotations/AnnotationImpactSummary'
 import type { AnnotationImpact } from '@/components/report/annotations/impact'
 import { apiFetch, traceSuffix } from '@/lib/api-client'
@@ -19,6 +20,8 @@ type AgentReview = ProposalRef & {
   finalRevision: number
   sourceChanged: boolean
   annotationImpact: AnnotationImpact
+  annotationReview?: ProposalAnnotation[]
+  annotationReviewVersion?: string
   writingMaterial: {
     receiptId: number
     template: { name: string }
@@ -141,6 +144,7 @@ export function AgentProposalReview({ sessionId, proposalId, reportId, audience,
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
   const [refreshReview, setRefreshReview] = useState(0)
+  const [anchorJump, setAnchorJump] = useState<ProposalAnchorJump>()
 
   useEffect(() => {
     const request = new AbortController()
@@ -150,7 +154,7 @@ export function AgentProposalReview({ sessionId, proposalId, reportId, audience,
     return () => request.abort()
   }, [path])
 
-  async function decide(action: 'accept' | 'reject', expectedFinalRevision: number) {
+  async function decide(action: 'accept' | 'reject', reviewed: AgentReview) {
     setBusy(true)
     setNotice('')
     try {
@@ -158,7 +162,10 @@ export function AgentProposalReview({ sessionId, proposalId, reportId, audience,
         const adoption = await sessionJSON<Adoption>(`${path}/accept`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ expectedFinalRevision }),
+          body: JSON.stringify({
+            expectedFinalRevision: reviewed.finalRevision,
+            expectedAnnotationReviewVersion: reviewed.annotationReviewVersion,
+          }),
         })
         onAccepted(adoption.variant, adoption.annotationImpact)
       } else {
@@ -170,6 +177,7 @@ export function AgentProposalReview({ sessionId, proposalId, reportId, audience,
       if (cause instanceof SessionRequestError && cause.status === 409) {
         try {
           setReview(await sessionJSON<AgentReview>(path))
+          setAnchorJump(undefined)
           setRefreshReview((count) => count + 1)
         } catch (error) {
           setNotice((error as Error).message)
@@ -205,19 +213,31 @@ export function AgentProposalReview({ sessionId, proposalId, reportId, audience,
             key={refreshReview}
             content={review.content}
             baselineContent={review.baselineContent}
-            initialTab={refreshReview > 0 ? 'diff' : 'preview'}
+            initialTab={anchorJump?.document ?? (refreshReview > 0 ? 'diff' : 'preview')}
+            anchorJump={anchorJump}
+            annotationNavigation={Boolean(review.annotationReview?.length)}
           />
           <AnnotationImpactSummary
             title={review.status === 'accepted' ? 'Adoption annotation impact' : 'Annotation impact preview'}
             impact={review.annotationImpact}
           />
+          {review.annotationReview && review.annotationReview.length > 0 && (
+            <ProposalAnnotationLedger
+              entries={review.annotationReview}
+              accepted={review.status === 'accepted'}
+              onJump={(jump) => {
+                setAnchorJump(jump)
+                setRefreshReview((count) => count + 1)
+              }}
+            />
+          )}
           {review.directEdits?.map((edit) => <p key={edit.finalRevision}>Direct edit saved as final r{edit.finalRevision}</p>)}
           {review.status === 'pending' && (
             <>
               {review.sourceChanged && <p role="status">The source draft changed. Read current writing materials and create a new proposal in the Agent session.</p>}
               <div className={reportStyles.inlineActions}>
-                <Button type="button" disabled={busy || review.sourceChanged} onClick={() => void decide('accept', review.finalRevision)}>Adopt final</Button>
-                <Button type="button" variant="outline" disabled={busy} onClick={() => void decide('reject', review.finalRevision)}>Reject proposal</Button>
+                <Button type="button" disabled={busy || review.sourceChanged || review.annotationReview?.some((entry) => entry.conflict)} onClick={() => void decide('accept', review)}>Adopt final</Button>
+                <Button type="button" variant="outline" disabled={busy} onClick={() => void decide('reject', review)}>Reject proposal</Button>
               </div>
             </>
           )}

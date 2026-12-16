@@ -37,11 +37,21 @@ type DeleteReceipt struct {
 }
 
 func (s Service) Reply(ctx context.Context, reportID int64, audience string, number int64, body string, author Author) (Annotation, error) {
+	var annotation Annotation
+	err := s.Queries.InImmediateTx(ctx, func(tx *db.Queries) error {
+		var err error
+		annotation, err = ReplyInTx(ctx, tx, reportID, audience, number, body, author, time.Now().Unix())
+		return err
+	})
+	return annotation, err
+}
+
+func ReplyInTx(ctx context.Context, tx *db.Queries, reportID int64, audience string, number int64, body string, author Author, now int64) (Annotation, error) {
 	body = strings.TrimSpace(body)
 	if body == "" {
 		return Annotation{}, ErrEmptyReply
 	}
-	return s.mutateThread(ctx, reportID, audience, number, nil,
+	return mutateThreadInTx(ctx, tx, reportID, audience, number, nil, now,
 		func(tx *db.Queries, row db.ReportAnnotation, now int64) (string, error) {
 			err := appendEntry(ctx, tx, row.ID, "reply", &body, author, now)
 			return row.Status, err
@@ -67,7 +77,17 @@ func (s Service) changeStatus(ctx context.Context, reportID int64, audience stri
 }
 
 func (s Service) DeleteReply(ctx context.Context, reportID int64, audience string, number, replyID, expectedRevision int64) (Annotation, error) {
-	return s.mutateThread(ctx, reportID, audience, number, &expectedRevision,
+	var annotation Annotation
+	err := s.Queries.InImmediateTx(ctx, func(tx *db.Queries) error {
+		var err error
+		annotation, err = DeleteReplyInTx(ctx, tx, reportID, audience, number, replyID, expectedRevision, time.Now().Unix())
+		return err
+	})
+	return annotation, err
+}
+
+func DeleteReplyInTx(ctx context.Context, tx *db.Queries, reportID int64, audience string, number, replyID, expectedRevision, now int64) (Annotation, error) {
+	return mutateThreadInTx(ctx, tx, reportID, audience, number, &expectedRevision, now,
 		func(tx *db.Queries, row db.ReportAnnotation, _ int64) (string, error) {
 			entry, err := tx.GetReportAnnotationEntry(ctx, db.GetReportAnnotationEntryParams{ID: replyID, AnnotationID: row.ID})
 			if errors.Is(err, sql.ErrNoRows) {
@@ -103,31 +123,37 @@ func (s Service) Delete(ctx context.Context, reportID int64, audience string, nu
 	return receipt, err
 }
 
-func (s Service) mutateThread(ctx context.Context, reportID int64, audience string, number int64, expectedRevision *int64, mutate func(*db.Queries, db.ReportAnnotation, int64) (string, error)) (Annotation, error) {
+type mutateAnnotationThread func(*db.Queries, db.ReportAnnotation, int64) (string, error)
+
+func (s Service) mutateThread(ctx context.Context, reportID int64, audience string, number int64, expectedRevision *int64, mutate mutateAnnotationThread) (Annotation, error) {
 	var annotation Annotation
 	err := s.Queries.InImmediateTx(ctx, func(tx *db.Queries) error {
-		final, row, err := readScopedAnnotation(ctx, tx, reportID, audience, number)
-		if err != nil {
-			return err
-		}
-		if err := checkRevision(row.Revision, expectedRevision); err != nil {
-			return err
-		}
-		now := time.Now().Unix()
-		status, err := mutate(tx, row, now)
-		if err != nil {
-			return err
-		}
-		row, err = tx.UpdateReportAnnotationThread(ctx, db.UpdateReportAnnotationThreadParams{
-			ID: row.ID, Status: status, UpdatedAt: now,
-		})
-		if err != nil {
-			return err
-		}
-		annotation, err = readThread(ctx, tx, row, final.blocks)
+		var err error
+		annotation, err = mutateThreadInTx(ctx, tx, reportID, audience, number, expectedRevision, time.Now().Unix(), mutate)
 		return err
 	})
 	return annotation, err
+}
+
+func mutateThreadInTx(ctx context.Context, tx *db.Queries, reportID int64, audience string, number int64, expectedRevision *int64, now int64, mutate mutateAnnotationThread) (Annotation, error) {
+	final, row, err := readScopedAnnotation(ctx, tx, reportID, audience, number)
+	if err != nil {
+		return Annotation{}, err
+	}
+	if err := checkRevision(row.Revision, expectedRevision); err != nil {
+		return Annotation{}, err
+	}
+	status, err := mutate(tx, row, now)
+	if err != nil {
+		return Annotation{}, err
+	}
+	row, err = tx.UpdateReportAnnotationThread(ctx, db.UpdateReportAnnotationThreadParams{
+		ID: row.ID, Status: status, UpdatedAt: now,
+	})
+	if err != nil {
+		return Annotation{}, err
+	}
+	return readThread(ctx, tx, row, final.blocks)
 }
 
 func checkRevision(current int64, expected *int64) error {

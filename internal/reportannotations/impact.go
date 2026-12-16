@@ -26,7 +26,7 @@ type ImpactItem struct {
 // CompareFinals reads annotations through q so callers can use the exact same
 // comparison inside either a read transaction or their final write transaction.
 func CompareFinals(ctx context.Context, q *db.Queries, variantID int64, previousMarkdown, candidateMarkdown string) (Impact, error) {
-	impact := Impact{Review: []ImpactItem{}, Recovered: []ImpactItem{}}
+	impact := newImpact()
 	if previousMarkdown == candidateMarkdown {
 		return impact, nil
 	}
@@ -40,21 +40,31 @@ func CompareFinals(ctx context.Context, q *db.Queries, variantID int64, previous
 		if err := json.Unmarshal([]byte(row.Anchor), &anchor); err != nil {
 			return Impact{}, err
 		}
-		before, after := Resolve(anchor, previous), Resolve(anchor, candidate)
-		if sameResolution(before, after) {
-			continue
-		}
-		item := ImpactItem{
-			ID: row.ID, Number: FormatNumber(row.Number), Revision: row.Revision, Status: row.Status,
-			Anchor: anchor, Before: before, After: after,
-		}
-		if after.Location == nil {
-			impact.Review = append(impact.Review, item)
-		} else {
-			impact.Recovered = append(impact.Recovered, item)
-		}
+		impact.add(compareAnnotation(row, anchor, previous, candidate))
 	}
 	return impact, nil
+}
+
+func newImpact() Impact {
+	return Impact{Review: []ImpactItem{}, Recovered: []ImpactItem{}}
+}
+
+func compareAnnotation(row db.ReportAnnotation, anchor Anchor, previous, candidate []Block) ImpactItem {
+	return ImpactItem{
+		ID: row.ID, Number: FormatNumber(row.Number), Revision: row.Revision, Status: row.Status,
+		Anchor: anchor, Before: Resolve(anchor, previous), After: Resolve(anchor, candidate),
+	}
+}
+
+func (impact *Impact) add(item ImpactItem) {
+	if sameResolution(item.Before, item.After) {
+		return
+	}
+	if item.After.Location == nil {
+		impact.Review = append(impact.Review, item)
+	} else {
+		impact.Recovered = append(impact.Recovered, item)
+	}
 }
 
 func sameResolution(a, b Resolution) bool {

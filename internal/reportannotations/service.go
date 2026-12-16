@@ -158,17 +158,59 @@ func (s Service) List(ctx context.Context, reportID int64, audience, status stri
 	return annotations, err
 }
 
-func (s Service) Get(ctx context.Context, reportID int64, audience string, number int64) (Annotation, error) {
-	var annotation Annotation
+// ListPage keeps the ledger read separate from thread detail. Offset applies
+// after the state filter, so each page advances through matching annotations.
+func (s Service) ListPage(ctx context.Context, reportID int64, audience, status, state string, offset, limit int) ([]Annotation, bool, error) {
+	annotations := make([]Annotation, 0, limit)
+	var more bool
 	err := s.Queries.InTx(ctx, func(tx *db.Queries) error {
-		final, row, err := readScopedAnnotation(ctx, tx, reportID, audience, number)
+		final, err := readFinal(ctx, tx, reportID, audience)
 		if err != nil {
 			return err
 		}
-		annotation, err = readThread(ctx, tx, row, final.blocks)
+		rows, err := tx.ListReportAnnotations(ctx, db.ListReportAnnotationsParams{VariantID: final.variantID, Status: status})
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
+			annotation, err := toAnnotation(row, final.blocks, nil)
+			if err != nil {
+				return err
+			}
+			if state != "" && annotation.Resolution.State != state {
+				continue
+			}
+			if offset > 0 {
+				offset--
+				continue
+			}
+			if len(annotations) >= limit {
+				more = true
+				break
+			}
+			annotations = append(annotations, annotation)
+		}
+		return nil
+	})
+	return annotations, more, err
+}
+
+func (s Service) Get(ctx context.Context, reportID int64, audience string, number int64) (Annotation, error) {
+	var annotation Annotation
+	err := s.Queries.InTx(ctx, func(tx *db.Queries) error {
+		var err error
+		annotation, err = GetInTx(ctx, tx, reportID, audience, number)
 		return err
 	})
 	return annotation, err
+}
+
+func GetInTx(ctx context.Context, tx *db.Queries, reportID int64, audience string, number int64) (Annotation, error) {
+	final, row, err := readScopedAnnotation(ctx, tx, reportID, audience, number)
+	if err != nil {
+		return Annotation{}, err
+	}
+	return readThread(ctx, tx, row, final.blocks)
 }
 
 func readScopedAnnotation(ctx context.Context, q *db.Queries, reportID int64, audience string, number int64) (finalScope, db.ReportAnnotation, error) {

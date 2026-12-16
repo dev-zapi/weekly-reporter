@@ -12,7 +12,8 @@ import (
 const writingInstructions = `You are preparing a final weekly report for the report, audience and receipt in Writing materials.
 The sourceDraft is the sole source of current-period facts. The user's message supplies editing requirements. Use the selected template, style and generation instructions for writing. Prior candidates and same-audience historical finals are references only. Verify every retained current-period fact against sourceDraft.
 Provide a complete Markdown candidate with propose_final_report once per turn. Use the supplied reportId, audience and receiptId exactly. Never claim a candidate is adopted until the user reviews it.
-If emptySourceDraft is true, explain that the selected audience needs a source draft. To change a report, audience, template or style within this turn, read new writing inputs first.`
+If emptySourceDraft is true, explain that the selected audience needs a source draft. To change a report, audience, template or style within this turn, read new writing inputs first.
+` + annotationInstructions
 
 const enterWritingInstructions = `For a request to write or revise a final report, identify the requested report and audience, then call reports.read_writing_inputs with that explicit target. The server will start a separate writing request using that receipt. If the target remains ambiguous after checking the available context, ask which report or audience to use.`
 
@@ -20,6 +21,7 @@ var writingTools = []aiclient.Tool{
 	scopedHistoryTool(reportHistoryListTool),
 	scopedHistoryTool(reportHistoryContentTool),
 	finalProposalTool,
+	annotationTool,
 	{
 		Name:        "reports",
 		Description: "Read fresh writing inputs to switch writing target, template or style.",
@@ -69,6 +71,31 @@ func (s *Service) writingContext(ctx context.Context, sessionID int64, turn *Tur
 	if size > budget {
 		return nil, 0, errContextLimit
 	}
+	messages := []aiclient.TranscriptMessage{current}
+	// Reads made before selecting the writing tools survive the request reset
+	// only when they describe the exact selected report and audience.
+	if annotationRequested(turn.Message) {
+		for _, step := range turn.Steps {
+			for _, record := range step.Tools {
+				receipt := record.Receipt
+				if receipt == nil || (receipt.Operation != "report_annotations.list" && receipt.Operation != "report_annotations.get") {
+					continue
+				}
+				var scope annotationScope
+				if err := json.Unmarshal(receipt.Result, &scope); err != nil {
+					return nil, 0, err
+				}
+				if !scope.matches(&material) {
+					continue
+				}
+				result := "Requested annotation read:\n" + string(receipt.Result)
+				if size+len(result)+messageOverhead <= budget {
+					messages = append(messages, aiclient.TranscriptMessage{Role: "assistant", Text: result})
+					size += len(result) + messageOverhead
+				}
+			}
+		}
+	}
 	rows, err := s.queries.ListAgentWritingHistory(ctx, db.ListAgentWritingHistoryParams{
 		SessionID: sessionID, ReportID: material.ReportID, VariantID: material.VariantID,
 		Audience: material.Audience, SourceRevision: material.SourceRevision,
@@ -76,7 +103,6 @@ func (s *Service) writingContext(ctx context.Context, sessionID int64, turn *Tur
 	if err != nil {
 		return nil, 0, err
 	}
-	history := make([]aiclient.TranscriptMessage, 0, len(rows)+1)
 	for _, row := range rows {
 		raw, err := json.Marshal(struct {
 			ProposalRef
@@ -89,11 +115,10 @@ func (s *Service) writingContext(ctx context.Context, sessionID int64, turn *Tur
 		if size+len(message)+messageOverhead > budget {
 			break
 		}
-		history = append(history, aiclient.TranscriptMessage{Role: "assistant", Text: message})
+		messages = append(messages, aiclient.TranscriptMessage{Role: "assistant", Text: message})
 		size += len(message) + messageOverhead
 	}
-	// The base request begins with the user's target and edit request.
-	return append([]aiclient.TranscriptMessage{current}, history...), size, nil
+	return messages, size, nil
 }
 
 func (s *Service) runScopedWritingTool(ctx context.Context, prepared PreparedTurn, turn *Turn, record *ToolRecord, material WritingMaterialReceipt, save func(*db.Queries) error) error {

@@ -41,6 +41,9 @@ var pendingOperations = map[string]pendingOperation{
 	"ai_styles.set_default":     materialOperation("set_default", prepareStyleChange),
 	"tags.rename":               {preview: previewTagRename, apply: applyTagRename},
 	"tags.delete":               {preview: previewTagDelete, apply: applyTagDelete},
+	annotationReplyOperation: planPending(previewAnnotationReply, func(ctx context.Context, tx *db.Queries, params annotationReplyParams, now int64) (any, error) {
+		return applyAnnotationReply(ctx, tx, params, now)
+	}),
 }
 
 type eventCreateParams struct {

@@ -99,7 +99,7 @@ func (s *Service) runModel(prepared PreparedTurn, turn *Turn, emit func(StreamEv
 	system := strings.Replace(prepared.system, "Never claim to have written or changed anything. ", "", 1) +
 		"\n" + taskInstructions + "\n" + manualEventInstructions + "\nUse collect_sources to inspect configured sources and propose a separately approved sync. Read pending_changes.get for the sync receipt before reporting its results.\nBrowser timezone: " + turn.TimeZone +
 		". Request time: " + prepared.requestTime.Format(time.RFC3339) +
-		". The work week is Sunday through Friday, with Saturday assigned to the next work week.\n" + enterWritingInstructions
+		". The work week is Sunday through Friday, with Saturday assigned to the next work week.\n" + enterWritingInstructions + "\n" + annotationInstructions
 	if page := encodePageContext(turn.PageContext); page != nil {
 		system += "\nCurrent page hints (this turn only): " + *page
 	}
@@ -134,6 +134,7 @@ func (s *Service) runModel(prepared PreparedTurn, turn *Turn, emit func(StreamEv
 
 	var writing *WritingMaterialReceipt
 	proposalCalled := false
+	annotationReads := 0
 	for range maxModelSteps {
 		err := emit(StreamEvent{WireEvent: engine.WireEvent{Type: "working", Label: ptr("Working")}})
 		if err != nil {
@@ -197,6 +198,14 @@ func (s *Service) runModel(prepared PreparedTurn, turn *Turn, emit func(StreamEv
 					}
 				}
 				record.Input = ""
+			case call.Name == annotationTool.Name:
+				target := writing
+				if nextWriting != nil {
+					target = nextWriting
+				}
+				if err := s.runAnnotationTool(ctx, prepared, turn, record, target, &annotationReads, evidence, save); err != nil {
+					return nil, err
+				}
 			case writing != nil:
 				if err := s.runScopedWritingTool(ctx, prepared, turn, record, *writing, save); err != nil {
 					return nil, err

@@ -24,6 +24,7 @@ var agentTools = []aiclient.Tool{
 	planCommentsTool,
 	collectSourcesTool,
 	reportsTool,
+	annotationTool,
 	reportHistoryListTool,
 	reportHistoryContentTool,
 	{

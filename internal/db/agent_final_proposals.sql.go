@@ -13,7 +13,7 @@ const acceptAgentFinalProposal = `-- name: AcceptAgentFinalProposal :one
 UPDATE agent_final_proposals
 SET status = 'accepted', reviewed_at = ?, adopted_baseline_content = ?, adoption_receipt_json = ?
 WHERE id = ? AND status = 'pending'
-RETURNING id, session_id, turn_id, writing_material_id, report_id, variant_id, audience, source_revision, content, summary_json, status, created_at, reviewed_at, adopted_baseline_content, adoption_receipt_json
+RETURNING id, session_id, turn_id, writing_material_id, report_id, variant_id, audience, source_revision, content, summary_json, status, created_at, reviewed_at, adopted_baseline_content, adoption_receipt_json, annotation_handling_json
 `
 
 type AcceptAgentFinalProposalParams struct {
@@ -47,30 +47,32 @@ func (q *Queries) AcceptAgentFinalProposal(ctx context.Context, arg AcceptAgentF
 		&i.ReviewedAt,
 		&i.AdoptedBaselineContent,
 		&i.AdoptionReceiptJson,
+		&i.AnnotationHandlingJson,
 	)
 	return i, err
 }
 
 const createAgentFinalProposal = `-- name: CreateAgentFinalProposal :one
 INSERT INTO agent_final_proposals (
-    session_id, turn_id, writing_material_id, report_id, variant_id, audience, source_revision, content, summary_json, created_at
+    session_id, turn_id, writing_material_id, report_id, variant_id, audience, source_revision, content, summary_json, created_at, annotation_handling_json
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(turn_id) DO NOTHING
-RETURNING id, session_id, turn_id, writing_material_id, report_id, variant_id, audience, source_revision, content, summary_json, status, created_at, reviewed_at, adopted_baseline_content, adoption_receipt_json
+RETURNING id, session_id, turn_id, writing_material_id, report_id, variant_id, audience, source_revision, content, summary_json, status, created_at, reviewed_at, adopted_baseline_content, adoption_receipt_json, annotation_handling_json
 `
 
 type CreateAgentFinalProposalParams struct {
-	SessionID         int64  `json:"session_id"`
-	TurnID            int64  `json:"turn_id"`
-	WritingMaterialID int64  `json:"writing_material_id"`
-	ReportID          int64  `json:"report_id"`
-	VariantID         int64  `json:"variant_id"`
-	Audience          string `json:"audience"`
-	SourceRevision    int64  `json:"source_revision"`
-	Content           string `json:"content"`
-	SummaryJson       string `json:"summary_json"`
-	CreatedAt         int64  `json:"created_at"`
+	SessionID              int64  `json:"session_id"`
+	TurnID                 int64  `json:"turn_id"`
+	WritingMaterialID      int64  `json:"writing_material_id"`
+	ReportID               int64  `json:"report_id"`
+	VariantID              int64  `json:"variant_id"`
+	Audience               string `json:"audience"`
+	SourceRevision         int64  `json:"source_revision"`
+	Content                string `json:"content"`
+	SummaryJson            string `json:"summary_json"`
+	CreatedAt              int64  `json:"created_at"`
+	AnnotationHandlingJson string `json:"annotation_handling_json"`
 }
 
 func (q *Queries) CreateAgentFinalProposal(ctx context.Context, arg CreateAgentFinalProposalParams) (AgentFinalProposal, error) {
@@ -85,6 +87,7 @@ func (q *Queries) CreateAgentFinalProposal(ctx context.Context, arg CreateAgentF
 		arg.Content,
 		arg.SummaryJson,
 		arg.CreatedAt,
+		arg.AnnotationHandlingJson,
 	)
 	var i AgentFinalProposal
 	err := row.Scan(
@@ -103,12 +106,13 @@ func (q *Queries) CreateAgentFinalProposal(ctx context.Context, arg CreateAgentF
 		&i.ReviewedAt,
 		&i.AdoptedBaselineContent,
 		&i.AdoptionReceiptJson,
+		&i.AnnotationHandlingJson,
 	)
 	return i, err
 }
 
 const getAdoptedAgentFinalProposal = `-- name: GetAdoptedAgentFinalProposal :one
-SELECT id, session_id, turn_id, writing_material_id, report_id, variant_id, audience, source_revision, content, summary_json, status, created_at, reviewed_at, adopted_baseline_content, adoption_receipt_json FROM agent_final_proposals WHERE id = ? AND variant_id = ? AND report_id = ? AND audience = ? AND status = 'accepted'
+SELECT id, session_id, turn_id, writing_material_id, report_id, variant_id, audience, source_revision, content, summary_json, status, created_at, reviewed_at, adopted_baseline_content, adoption_receipt_json, annotation_handling_json FROM agent_final_proposals WHERE id = ? AND variant_id = ? AND report_id = ? AND audience = ? AND status = 'accepted'
 `
 
 type GetAdoptedAgentFinalProposalParams struct {
@@ -142,6 +146,7 @@ func (q *Queries) GetAdoptedAgentFinalProposal(ctx context.Context, arg GetAdopt
 		&i.ReviewedAt,
 		&i.AdoptedBaselineContent,
 		&i.AdoptionReceiptJson,
+		&i.AnnotationHandlingJson,
 	)
 	return i, err
 }
@@ -193,7 +198,7 @@ func (q *Queries) GetAdoptedLegacyFinalProposal(ctx context.Context, arg GetAdop
 }
 
 const getAgentFinalProposal = `-- name: GetAgentFinalProposal :one
-SELECT id, session_id, turn_id, writing_material_id, report_id, variant_id, audience, source_revision, content, summary_json, status, created_at, reviewed_at, adopted_baseline_content, adoption_receipt_json FROM agent_final_proposals WHERE session_id = ? AND id = ?
+SELECT id, session_id, turn_id, writing_material_id, report_id, variant_id, audience, source_revision, content, summary_json, status, created_at, reviewed_at, adopted_baseline_content, adoption_receipt_json, annotation_handling_json FROM agent_final_proposals WHERE session_id = ? AND id = ?
 `
 
 type GetAgentFinalProposalParams struct {
@@ -220,6 +225,7 @@ func (q *Queries) GetAgentFinalProposal(ctx context.Context, arg GetAgentFinalPr
 		&i.ReviewedAt,
 		&i.AdoptedBaselineContent,
 		&i.AdoptionReceiptJson,
+		&i.AnnotationHandlingJson,
 	)
 	return i, err
 }
@@ -373,7 +379,7 @@ func (q *Queries) ListAgentFinalDirectEdits(ctx context.Context, proposalID int6
 }
 
 const listAgentWritingHistory = `-- name: ListAgentWritingHistory :many
-SELECT id, session_id, turn_id, writing_material_id, report_id, variant_id, audience, source_revision, content, summary_json, status, created_at, reviewed_at, adopted_baseline_content, adoption_receipt_json FROM agent_final_proposals
+SELECT id, session_id, turn_id, writing_material_id, report_id, variant_id, audience, source_revision, content, summary_json, status, created_at, reviewed_at, adopted_baseline_content, adoption_receipt_json, annotation_handling_json FROM agent_final_proposals
 WHERE session_id = ? AND report_id = ? AND audience = ? AND variant_id = ? AND source_revision = ?
 ORDER BY id DESC LIMIT 8
 `
@@ -417,6 +423,7 @@ func (q *Queries) ListAgentWritingHistory(ctx context.Context, arg ListAgentWrit
 			&i.ReviewedAt,
 			&i.AdoptedBaselineContent,
 			&i.AdoptionReceiptJson,
+			&i.AnnotationHandlingJson,
 		); err != nil {
 			return nil, err
 		}
@@ -456,7 +463,7 @@ func (q *Queries) RecordAgentFinalDirectEdit(ctx context.Context, arg RecordAgen
 const rejectAgentFinalProposal = `-- name: RejectAgentFinalProposal :one
 UPDATE agent_final_proposals SET status = 'rejected', reviewed_at = ?
 WHERE id = ? AND status = 'pending'
-RETURNING id, session_id, turn_id, writing_material_id, report_id, variant_id, audience, source_revision, content, summary_json, status, created_at, reviewed_at, adopted_baseline_content, adoption_receipt_json
+RETURNING id, session_id, turn_id, writing_material_id, report_id, variant_id, audience, source_revision, content, summary_json, status, created_at, reviewed_at, adopted_baseline_content, adoption_receipt_json, annotation_handling_json
 `
 
 type RejectAgentFinalProposalParams struct {
@@ -483,6 +490,7 @@ func (q *Queries) RejectAgentFinalProposal(ctx context.Context, arg RejectAgentF
 		&i.ReviewedAt,
 		&i.AdoptedBaselineContent,
 		&i.AdoptionReceiptJson,
+		&i.AnnotationHandlingJson,
 	)
 	return i, err
 }

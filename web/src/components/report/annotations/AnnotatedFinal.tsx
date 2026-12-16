@@ -4,7 +4,7 @@ import remarkGfm from 'remark-gfm'
 import { ReferencePreviewDialog } from '@/components/ReferencePreviewDialog'
 import { apiFetch, traceSuffix } from '@/lib/api-client'
 import type { AudienceVariant } from '@/lib/db/schema'
-import { annotationBlocks, blockForElement, findReportBlock, type ReportBlock } from './blocks'
+import { annotationBlocks, blockForElement, findReportBlock, getReportBlockElement, type ReportBlock } from './blocks'
 import { AnnotationThread, type AnnotationThreadData, type ThreadAction } from './AnnotationThread'
 import { AnnotationImpactSummary } from './AnnotationImpactSummary'
 import { anchorStateLabels, type AnnotationAnchor, type AnnotationImpact, type AnchorResolution } from './impact'
@@ -39,13 +39,6 @@ function targetText(target: Target) {
 const remarkPlugins = [remarkGfm, annotationBlocks]
 const savedHighlight = 'report-annotation'
 const focusedHighlight = 'report-annotation-focused'
-
-function getBlock(root: HTMLElement, block: ReportBlock): HTMLElement | undefined {
-  return [...root.querySelectorAll<HTMLElement>('[data-report-block]')].find((element) => {
-    const current = blockForElement(element)
-    return current.index === block.index && current.id === block.id
-  })
-}
 
 async function readResponse<T>(response: Response): Promise<T> {
   const result = await response.json()
@@ -245,7 +238,7 @@ export function AnnotatedFinal({
     for (const annotation of annotations) {
       const { block, start, end } = annotation.resolution
       if (!block || start === undefined || end === undefined) continue
-      const element = getBlock(root, block)
+      const element = getReportBlockElement(root, block)
       if (!element) continue
       anchored.set(annotation.number, element)
       const active = annotation.number === focused
@@ -261,7 +254,7 @@ export function AnnotatedFinal({
         if (range) (active ? selected : saved).add(range)
       }
     }
-    const candidateElement = anchorTarget && reanchoring ? getBlock(root, anchorTarget.block) : undefined
+    const candidateElement = anchorTarget && reanchoring ? getReportBlockElement(root, anchorTarget.block) : undefined
     if (candidateElement) candidateElement.dataset.annotationCandidate = 'selected'
     if (saved && selected) {
       CSS.highlights.set(savedHighlight, saved)
@@ -332,7 +325,7 @@ export function AnnotatedFinal({
   function locate(annotation: Annotation) {
     const root = documentRef.current
     const block = annotation.resolution.block
-    const element = root && block ? getBlock(root, block) : undefined
+    const element = root && block ? getReportBlockElement(root, block) : undefined
     if (!element) return
     setFocused(annotation.number)
     setSheetOpen(false)

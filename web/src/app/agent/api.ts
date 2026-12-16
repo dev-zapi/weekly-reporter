@@ -85,6 +85,9 @@ export type WriteReceipt = {
 } | {
   operation: 'reports.create'
   result: { title: string; weekStart: string; weekEnd: string }
+} | {
+  operation: 'report_annotations.reply'
+  result: { reportId: number; audience: string; number: string; body: string }
 })
 
 export type SyncBranchReceipt = {

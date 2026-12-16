@@ -14,6 +14,7 @@ import (
 
 	"github.com/dev-zapi/weekly-reporter/internal/api/events"
 	"github.com/dev-zapi/weekly-reporter/internal/db"
+	"github.com/dev-zapi/weekly-reporter/internal/reportannotations"
 	"github.com/dev-zapi/weekly-reporter/internal/wiretime"
 )
 
@@ -241,7 +242,7 @@ func (s *Service) executeAppend(
 	case errors.Is(err, sql.ErrNoRows):
 		record.Error = "The target no longer exists."
 		return nil
-	case isPlanInputError(err):
+	case isPlanInputError(err), errors.Is(err, reportannotations.ErrMissingAnnotation), errors.Is(err, reportannotations.ErrMissingFinal):
 		record.Error = err.Error()
 		return nil
 	}
@@ -310,6 +311,8 @@ func (s *Service) UndoWriteReceipt(ctx context.Context, sessionID, receiptID int
 			err = events.DeleteManualEvent(ctx, tx, row.ResourceID, true)
 		case planCreateOperation, planCommentAddOperation:
 			err = undoPlanAppend(ctx, tx, row, s.now().Unix())
+		case annotationReplyOperation:
+			err = undoAnnotationReply(ctx, tx, row, s.now().Unix())
 		case reportCreateOperation:
 			err = undoReportAppend(ctx, tx, row)
 		default:
