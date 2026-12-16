@@ -109,6 +109,9 @@ export function reopen(args) {
 export async function reanchor(args) {
   const scope = annotationScope(args, true)
   const payload = { expectedRevision: annotationRevision(args), anchor: targetAnchor(args) }
+  if (args.flags.expectedFinalRevision != null) {
+    payload.expectedFinalRevision = requireRevision(args.flags.expectedFinalRevision, '--expected-final-revision')
+  }
   if (args.flags.resolve) payload.resolve = true
   if (args.flags.reply != null) payload.reply = requireFlag(args.flags, 'reply', 'reply body', args.entry.usage)
   await writeAnnotation(scope, '/re-anchor', 'POST', payload, 200, 're-anchored')

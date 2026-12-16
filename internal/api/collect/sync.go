@@ -434,7 +434,7 @@ func runSync(ctx context.Context, queries *db.Queries, source sourceRecord, adap
 	}, nil
 }
 
-func fetchBranchCommits(ctx context.Context, adapter gitAdapter, config sourceConfig, name string, cursor *string, until time.Time, skipPull, localHead bool) ([]gitCommit, error) {
+func fetchBranchCommits(ctx context.Context, adapter gitAdapter, config sourceConfig, name string, cursor *string, until time.Time, skipPull, approvedLocalBranch bool) ([]gitCommit, error) {
 	var since *time.Time
 	if cursor != nil {
 		parsed, ok := parseJSTime(*cursor)
@@ -444,7 +444,7 @@ func fetchBranchCommits(ctx context.Context, adapter gitAdapter, config sourceCo
 		since = &parsed
 	}
 	return adapter.fetchCommits(ctx, fetchOptions{
-		Config: config, Branch: name, Since: since, Until: &until, SkipPull: skipPull, LocalHead: localHead,
+		Config: config, Branch: name, Since: since, Until: &until, SkipPull: skipPull, ApprovedLocalBranch: approvedLocalBranch,
 	})
 }
 

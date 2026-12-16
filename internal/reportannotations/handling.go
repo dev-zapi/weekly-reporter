@@ -11,7 +11,11 @@ import (
 	"github.com/dev-zapi/weekly-reporter/internal/db"
 )
 
-var ErrInvalidHandling = errors.New("Specify one resolve, reanchor, or resolve_and_reanchor action per annotation")
+var (
+	ErrInvalidHandling       = errors.New("Specify one resolve, reanchor, or resolve_and_reanchor action per annotation")
+	ErrInvalidFinalRevision  = errors.New("Specify a non-negative expectedFinalRevision")
+	ErrFinalRevisionConflict = errors.New("The final changed. Review the current final before re-anchoring")
+)
 
 const (
 	ResolveAction            = "resolve"
@@ -59,12 +63,18 @@ func ApplyHandling(ctx context.Context, tx *db.Queries, variantID int64, candida
 	return results, nil
 }
 
-func (s Service) Reanchor(ctx context.Context, reportID int64, audience string, number int64, action Handling, author Author) (Annotation, error) {
+func (s Service) Reanchor(ctx context.Context, reportID int64, audience string, number int64, expectedFinalRevision *int64, action Handling, author Author) (Annotation, error) {
+	if expectedFinalRevision != nil && *expectedFinalRevision < 0 {
+		return Annotation{}, ErrInvalidFinalRevision
+	}
 	var annotation Annotation
 	err := s.Queries.InImmediateTx(ctx, func(tx *db.Queries) error {
 		final, row, err := readScopedAnnotation(ctx, tx, reportID, audience, number)
 		if err != nil {
 			return err
+		}
+		if expectedFinalRevision != nil && *expectedFinalRevision != final.revision {
+			return ErrFinalRevisionConflict
 		}
 		annotation, err = applyHandling(ctx, tx, row, final.blocks, action, author, time.Now().Unix())
 		return err

@@ -54,8 +54,8 @@ describe('wrp annotation writes', () => {
     ['reply', ['A2'], ['--body', reply], 201, detail + '/replies', { body: reply }, 'replied to'],
     ['resolve', ['A2'], ['--expected-revision', '4'], 200, detail + '/resolve', { expectedRevision: 4 }, 'resolved'],
     ['reopen', ['A2'], ['--expected-revision', '4'], 200, detail + '/reopen', { expectedRevision: 4 }, 'reopened'],
-    ['re-anchor', ['A2'], ['--expected-revision', '4', '--anchor', JSON.stringify(anchor), '--resolve', '--reply', reply],
-      200, detail + '/re-anchor', { expectedRevision: 4, anchor, resolve: true, reply }, 're-anchored'],
+    ['re-anchor', ['A2'], ['--expected-revision', '4', '--anchor', JSON.stringify(anchor), '--expected-final-revision', '9', '--resolve', '--reply', reply],
+      200, detail + '/re-anchor', { expectedRevision: 4, anchor, expectedFinalRevision: 9, resolve: true, reply }, 're-anchored'],
   ])('issues %s and prints the verbatim receipt after feedback', async (verb, positional, flags, status, url, payload, action) => {
     const returned = { ...annotation, revision: 5, serverField: 44 }
     const server = await stub(() => ({ status, body: returned }))

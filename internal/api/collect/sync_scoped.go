@@ -85,8 +85,8 @@ func SyncApprovedSource(ctx context.Context, queries *db.Queries, scope Approved
 		if receipt.Error == "" {
 			cursor = syncCursors(source)[branch.CursorKey]
 			local := source.Type == "git-local"
-			// Pull only the approved branch that is checked out. Pulling another
-			// branch would merge it into the current worktree.
+			// Refresh the initial checkout only if approved. Its remote commits
+			// are read through a temporary ref even if the checkout changes.
 			var err error
 			commits, err = fetchBranchCommits(ctx, adapter, source.Config, branch.Name, cursor, until, local && branch.Name != localCurrent, local)
 			if err != nil {
