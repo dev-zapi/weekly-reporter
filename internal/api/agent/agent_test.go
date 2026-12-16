@@ -207,3 +207,31 @@ func TestAgentSessionLifecycle(t *testing.T) {
 	request(http.MethodDelete, path, "", http.StatusNoContent)
 	request(http.MethodGet, path, "", http.StatusNotFound)
 }
+
+func TestAgentSessionToolsExposeHeadersWithoutCrossSessionHistory(t *testing.T) {
+	var submitted []aiclient.FunctionOutputItem
+	router := appendTestRouter(t, func(_ context.Context, request aiclient.StepRequest, _ func(aiclient.Event) error) (*aiclient.StepResult, error) {
+		if len(request.FunctionOutputs) == 0 {
+			return &aiclient.StepResult{ToolCalls: []aiclient.StepToolCall{
+				{ID: "list", Name: "agent_sessions", Input: `{"operation":"list","params":{}}`},
+				{ID: "current", Name: "agent_sessions", Input: `{"operation":"get","params":{}}`},
+				{ID: "other", Name: "agent_sessions", Input: `{"operation":"get","params":{"id":1}}`},
+			}}, nil
+		}
+		submitted = request.FunctionOutputs
+		return &aiclient.StepResult{}, nil
+	})
+	other := createAgentSession(t, router)
+	agentRequest(t, router, http.MethodPatch, other, `{"title":"Another session","expectedSessionVersion":0}`, http.StatusOK)
+	path := createAgentSession(t, router)
+	agentRequest(t, router, http.MethodPost, path+"/turns", agentSubmission("List my workspace sessions.", 0, "list-sessions"), http.StatusOK)
+	if len(submitted) != 3 || !strings.Contains(submitted[0].Output, `"title":"Another session"`) ||
+		!strings.Contains(submitted[1].Output, `"id":2`) || !strings.Contains(submitted[2].Output, "record was not found") {
+		t.Fatalf("unexpected session tool results: %+v", submitted)
+	}
+	for _, output := range submitted {
+		if strings.Contains(output.Output, `"instructions":`) || strings.Contains(output.Output, `"turns":`) {
+			t.Fatalf("session tool exposed hidden session state: %+v", output)
+		}
+	}
+}

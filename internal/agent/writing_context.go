@@ -17,15 +17,16 @@ If emptySourceDraft is true, explain that the selected audience needs a source d
 
 const enterWritingInstructions = `For a request to write or revise a final report, identify the requested report and audience, then call reports.read_writing_inputs with that explicit target. The server will start a separate writing request using that receipt. If the target remains ambiguous after checking the available context, ask which report or audience to use.`
 
-var writingTools = []aiclient.Tool{
-	scopedHistoryTool(reportHistoryListTool),
-	scopedHistoryTool(reportHistoryContentTool),
-	finalProposalTool,
-	annotationTool,
-	{
-		Name:        "reports",
-		Description: "Read fresh writing inputs to switch writing target, template or style.",
-		Parameters: json.RawMessage(`{
+func writingTools() []aiclient.Tool {
+	return []aiclient.Tool{
+		scopedHistoryTool(reportHistoryListTool),
+		scopedHistoryTool(reportHistoryContentTool),
+		finalProposalTool,
+		annotationTool,
+		{
+			Name:        "reports",
+			Description: "Read fresh writing inputs to switch writing target, template or style.",
+			Parameters: json.RawMessage(`{
 		  "type":"object","additionalProperties":false,"required":["operation","params"],
 		  "properties":{
 		    "operation":{"const":"read_writing_inputs"},
@@ -37,7 +38,9 @@ var writingTools = []aiclient.Tool{
 		    }}
 		  }
 		}`),
-	},
+		},
+	}
+
 }
 
 func scopedHistoryTool(tool aiclient.Tool) aiclient.Tool {
@@ -61,12 +64,16 @@ func scopedHistoryTool(tool aiclient.Tool) aiclient.Tool {
 	return tool
 }
 
-func (s *Service) writingContext(ctx context.Context, sessionID int64, turn *Turn, material WritingMaterialReceipt, systemBytes, budget int) ([]aiclient.TranscriptMessage, int, error) {
+func (s *Service) writingContext(ctx context.Context, sessionID int64, turn *Turn, material WritingMaterialReceipt, continuation *skillContinuation, systemBytes, budget int) ([]aiclient.TranscriptMessage, int, error) {
 	raw, err := json.Marshal(material)
 	if err != nil {
 		return nil, 0, err
 	}
 	current := aiclient.TranscriptMessage{Role: "user", Text: "Writing materials:\n" + string(raw) + "\n\nUser request:\n" + turn.Message}
+	origins := continuation.annotationOrigins(turn, &material)
+	if len(origins) > 0 {
+		current.Text += "\n\nThe user asked to address the annotations for these writing materials in the interrupted workflow."
+	}
 	size := systemBytes + len(current.Text) + 2*messageOverhead
 	if size > budget {
 		return nil, 0, errContextLimit
@@ -74,8 +81,12 @@ func (s *Service) writingContext(ctx context.Context, sessionID int64, turn *Tur
 	messages := []aiclient.TranscriptMessage{current}
 	// Reads made before selecting the writing tools survive the request reset
 	// only when they describe the exact selected report and audience.
-	if annotationRequested(turn.Message) {
-		for _, step := range turn.Steps {
+	if annotationRequested(turn.Message) || len(origins) > 0 {
+		origins = append([]Turn{*turn}, origins...)
+	}
+	seenReads := make(map[string]bool)
+	for _, origin := range origins {
+		for _, step := range origin.Steps {
 			for _, record := range step.Tools {
 				receipt := record.Receipt
 				if receipt == nil || (receipt.Operation != "report_annotations.list" && receipt.Operation != "report_annotations.get") {
@@ -89,7 +100,9 @@ func (s *Service) writingContext(ctx context.Context, sessionID int64, turn *Tur
 					continue
 				}
 				result := "Requested annotation read:\n" + string(receipt.Result)
-				if size+len(result)+messageOverhead <= budget {
+				key := skillOperationKey(record)
+				if !seenReads[key] && size+len(result)+messageOverhead <= budget {
+					seenReads[key] = true
 					messages = append(messages, aiclient.TranscriptMessage{Role: "assistant", Text: result})
 					size += len(result) + messageOverhead
 				}

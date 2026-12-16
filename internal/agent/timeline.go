@@ -26,7 +26,6 @@ var eventTool = aiclient.Tool{
 	Parameters: json.RawMessage(`{
 	  "type":"object","additionalProperties":false,"required":["operation","params"],
 	  "properties":{
-	    "operation":{"type":"string","enum":["list","get","heatmap","references","create","update","delete"]},
 	    "reason":{"type":"string","description":"Required for create, update and delete. State why the user requests the change."},
 	    "params":{"type":"object","additionalProperties":false,"properties":{
 	      "content":{"type":"string","description":"Event text for create or update. Preserve #tags, @event and %plan item references exactly."},

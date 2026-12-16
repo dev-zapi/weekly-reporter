@@ -24,7 +24,7 @@ import { GenerationWorkspace } from '@/components/GenerationWorkspace'
 import { AgentProposalReview, FinalSources, LegacyFinalReview, type ReportVariantWithProposal } from '@/components/report/AgentProposalReview'
 import { ReportReviewGate } from '@/components/report/ReportReviewGate'
 import { AnnotatedFinal } from '@/components/report/annotations/AnnotatedFinal'
-import { AnnotationImpactPreview } from '@/components/report/annotations/AnnotationImpactPreview'
+import { AnnotationImpactPreview, useAnnotationImpactPreview } from '@/components/report/annotations/AnnotationImpactPreview'
 import type { AnnotationImpact } from '@/components/report/annotations/impact'
 import { useAgentDockPage } from '@/app/agent/dock-context'
 import { WorkbenchLayout } from '@/components/WorkbenchLayout'
@@ -145,6 +145,14 @@ export function ReportWorkspace({
   const hasSource = Boolean(currentVariant?.sourceDraft)
   const finalStatus: FinalStatus = currentVariant?.finalStatus ?? 'none'
   const sourceRevision = currentVariant?.sourceRevision ?? 0
+  const impactPreview = useAnnotationImpactPreview({
+    path: `/api/reports/${reportId}/variants/${variant}/annotations`,
+    content,
+    finalContent: currentVariant?.finalContent ?? '',
+    sourceRevision,
+    finalRevision: currentVariant?.finalRevision ?? 0,
+    enabled: pane === 'edit' && editable && hasFinal && bundle?.id === reportId,
+  })
   const visibleReport = bundle?.id === reportId ? bundle : undefined
   useAgentDockPage({
     page: 'reports', reportId, audience: requestedAudience ?? (visibleReport ? variant : undefined),
@@ -230,9 +238,21 @@ export function ReportWorkspace({
     setPane('final')
   }
 
+  async function reloadFinalForReview(draft: string, code: string) {
+    const latest = await apiFetch(`/api/reports/${reportId}`)
+    if (!latest.ok) throw new Error('The report changed. Could not load the latest version.' + traceSuffix(latest))
+    setBundle(normalizeBundle(await latest.json()))
+    setContent(editorRef.current?.readMarkdown() ?? draft)
+    setSaveConflict(code === 'FINAL_REVISION_CONFLICT'
+      ? 'The final version changed. Review the latest version before saving again.'
+      : 'The source draft changed. Review the report before saving again.')
+    setWorkspaceMode('content')
+    setPane('final')
+  }
+
   async function saveEditedFinal() {
     const draft = editorRef.current?.readMarkdown() ?? content
-    if (!currentVariant?.finalContent || !draft.trim()) return
+    if (!currentVariant?.finalContent || !impactPreview.canSave || draft.trim() !== content.trim()) return
     setBusy('save')
     try {
       const response = await apiFetch(`/api/reports/${reportId}/final`, {
@@ -247,15 +267,7 @@ export function ReportWorkspace({
       })
       const updated = await response.json()
       if (response.status === 409 && (updated.code === 'FINAL_REVISION_CONFLICT' || updated.code === 'SOURCE_REVISION_CONFLICT')) {
-        const latest = await apiFetch(`/api/reports/${reportId}`)
-        if (!latest.ok) throw new Error('The report changed. Could not load the latest version.' + traceSuffix(latest))
-        setBundle(normalizeBundle(await latest.json()))
-        setContent(editorRef.current?.readMarkdown() ?? draft)
-        setSaveConflict(updated.code === 'FINAL_REVISION_CONFLICT'
-          ? 'The final version changed. Review the latest version before saving again.'
-          : 'The source draft changed. Review the report before saving again.')
-        setWorkspaceMode('content')
-        setPane('final')
+        await reloadFinalForReview(draft, updated.code)
         return
       }
       if (!response.ok) throw new Error((updated.error || 'Save failed') + traceSuffix(response))
@@ -702,19 +714,21 @@ export function ReportWorkspace({
                       type="button"
                       className={styles.primaryButton}
                       onClick={() => void saveEditedFinal()}
-                      disabled={busy !== null}
+                      disabled={busy !== null || !impactPreview.canSave}
                     >
                       <Save size={16} aria-hidden="true" />
                       Save
                     </button>
                   </div>
                   <AnnotationImpactPreview
-                    key={`${reportId}:${variant}:${sourceRevision}:${currentVariant.finalRevision}`}
-                    path={`/api/reports/${reportId}/variants/${variant}/annotations`}
-                    content={content}
-                    finalContent={currentVariant.finalContent ?? ''}
-                    sourceRevision={sourceRevision}
-                    finalRevision={currentVariant.finalRevision}
+                    relevant={impactPreview.relevant}
+                    result={impactPreview.result}
+                    onRetry={(conflict) => {
+                      if (conflict) {
+                        void reloadFinalForReview(content, conflict)
+                          .catch((error: Error) => toast.error(error.message))
+                      } else impactPreview.retry()
+                    }}
                   />
                   <div className={styles.editorShell}>
                     <MilkdownEditor key={editorKey} editorRef={editorRef} value={content} onChange={setContent} />

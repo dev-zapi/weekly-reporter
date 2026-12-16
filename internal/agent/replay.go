@@ -29,9 +29,21 @@ func modelInputBudget(outputTokens int) int {
 }
 
 func (s *Service) transcript(ctx context.Context, sessionID, sequence int64, systemBytes int, message string, budget int) ([]aiclient.TranscriptMessage, int, *ChangeEvidence, error) {
+	history, size, evidence, err := s.replayTranscript(ctx, sessionID, sequence, systemBytes, message, budget, false)
+	if errors.Is(err, errContextLimit) {
+		// When recent full turns consume the remaining space, retry with their
+		// references and decisions before stopping the conversation.
+		return s.replayTranscript(ctx, sessionID, sequence, systemBytes, message, budget, true)
+	}
+	return history, size, evidence, err
+}
+
+func (s *Service) replayTranscript(ctx context.Context, sessionID, sequence int64, systemBytes int, message string, budget int, compacting bool) ([]aiclient.TranscriptMessage, int, *ChangeEvidence, error) {
 	size := systemBytes + len(message) + 2*messageOverhead
+	if size > budget {
+		return nil, 0, nil, errContextLimit
+	}
 	batches := [][]aiclient.TranscriptMessage{}
-	compacting := false
 	var evidence *ChangeEvidence
 	for {
 		rows, err := s.queries.ListAgentTurns(ctx, db.ListAgentTurnsParams{
@@ -189,7 +201,7 @@ func compactResourceReferences(raw json.RawMessage) json.RawMessage {
 			case "data", "plan", "items", "item", "childItems", "inheritedChildGroups", "attachCandidates",
 				"sourcePeriod", "sources", "official", "user", "template", "styles", "style",
 				"report", "reports", "variants", "identity", "tags", "events", "referrers", "commentReferrers", "annotationReferrers",
-				"comments", "annotations", "replies", "changes", "result":
+				"comments", "annotations", "replies", "changes", "sessions", "result":
 				if projected := compactResourceReferences(value); projected != nil {
 					references[field] = projected
 				}
@@ -201,7 +213,7 @@ func compactResourceReferences(raw json.RawMessage) json.RawMessage {
 				}
 			case "id", "key", "number", "name", "branches", "aiStyle", "scope", "periodStart", "periodEnd",
 				"monthKey", "weekStart", "weekEnd", "weekPeriodStart", "weekPeriodEnd", "eventTime", "isDefault",
-				"audience", "status", "finalStatus", "state", "version", "operation", "before", "page", "pageSize",
+				"audience", "status", "finalStatus", "state", "version", "archived", "operation", "before", "page", "pageSize",
 				"total", "nextOffset", "nextAfter", "hasMore", "emptySourceDraft", "ok", "found", "isLegacy", "contentAvailable":
 				references[field] = value
 			default:

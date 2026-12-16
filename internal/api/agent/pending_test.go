@@ -229,3 +229,39 @@ func TestAgentConfirmedRemovalFollowsEventAndTagDomainRules(t *testing.T) {
 		t.Fatalf("confirmed removal changed citation text or left the tag index: %s", ref.Body)
 	}
 }
+
+func TestAgentDiscardsPendingBatchAtomicallyInReviewOrder(t *testing.T) {
+	router := appendTestRouter(t, func(_ context.Context, request aiclient.StepRequest, _ func(aiclient.Event) error) (*aiclient.StepResult, error) {
+		if len(request.FunctionOutputs) != 0 {
+			return &aiclient.StepResult{}, nil
+		}
+		return &aiclient.StepResult{ToolCalls: []aiclient.StepToolCall{
+			appendEventCall("first", "First proposed event", ""),
+			appendEventCall("second", "Second proposed event", ""),
+		}}, nil
+	})
+	path := createAgentSession(t, router)
+	agentRequest(t, router, http.MethodPost, path+"/turns", agentSubmission("Show the timeline.", 0, "review-only"), http.StatusOK)
+	changes := readPendingChanges(t, router, path)
+	if len(changes) != 2 {
+		t.Fatalf("expected two pending appends, got %+v", changes)
+	}
+	discard := path + "/pending-changes/discard"
+	stale := changes[1]
+	stale.Version = "stale"
+	agentRequest(t, router, http.MethodPost, discard, pendingSelection([]pendingView{changes[0], stale}), http.StatusConflict)
+	pending := readPendingChanges(t, router, path)
+	if pending[0].Status != "pending" || pending[1].Status != "pending" {
+		t.Fatalf("failed batch partially discarded changes: %+v", pending)
+	}
+	first := agentRequest(t, router, http.MethodPost, discard, pendingSelection([]pendingView{changes[1], changes[0]}), http.StatusOK)
+	retry := agentRequest(t, router, http.MethodPost, discard, pendingSelection(changes), http.StatusOK)
+	if first.Body.String() != retry.Body.String() {
+		t.Fatalf("batch discard did not replay its receipts: %s / %s", first.Body, retry.Body)
+	}
+	var result struct{ Changes []pendingView }
+	if err := json.Unmarshal(first.Body.Bytes(), &result); err != nil || len(result.Changes) != 2 ||
+		result.Changes[0].ID != changes[0].ID || result.Changes[0].Status != "discarded" || result.Changes[1].Status != "discarded" {
+		t.Fatalf("expected discarded receipts in review order: %s (%v)", first.Body, err)
+	}
+}

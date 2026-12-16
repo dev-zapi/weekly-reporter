@@ -44,8 +44,8 @@ type WriteReceipt struct {
 func writeReceiptFromRow(row db.AgentWriteReceipt) WriteReceipt {
 	return WriteReceipt{
 		ID: row.ID, TurnID: row.TurnID, Operation: row.Operation, ResourceID: row.ResourceID,
-		Result: json.RawMessage(row.ResultJson), Reason: row.Reason, CreatedAt: row.CreatedAt,
-		Modified: row.Modified, UndoneAt: row.UndoneAt,
+		Result: json.RawMessage(row.ResultJson), Reason: row.Reason, CreatedAt: agentWireTimestamp(row.CreatedAt),
+		Modified: row.Modified, UndoneAt: agentWireOptionalTimestamp(row.UndoneAt),
 	}
 }
 
@@ -150,7 +150,7 @@ func (s *Service) appendManualEvent(
 	userMessage := strings.Join(strings.Fields(turn.Message), " ")
 	contentFromUser := strings.Contains(userMessage, strings.Join(strings.Fields(params.Content), " "))
 	timeFromUser := params.EventTime == nil || strings.Contains(userMessage, *params.EventTime)
-	if evidence != nil && (!contentFromUser || !timeFromUser) {
+	if appendRequiresReview(eventCreateOperation, appendRequested(turn.Message, eventCreateOperation), evidence, contentFromUser && timeFromUser) {
 		if found, err := s.reuseAppend(ctx, record, key, save); found || err != nil {
 			return err
 		}
@@ -232,7 +232,7 @@ func (s *Service) executeAppend(
 		}
 		row, err = tx.CreateAgentWriteReceipt(ctx, db.CreateAgentWriteReceiptParams{
 			TurnID: key.TurnID, Operation: key.Operation, RequestKey: key.RequestKey,
-			ResourceID: id, ResultJson: string(result), Reason: reason, CreatedAt: now.UnixMilli(),
+			ResourceID: id, ResultJson: string(result), Reason: reason, CreatedAt: now.Unix(),
 		})
 		if err != nil {
 			return err
@@ -335,7 +335,7 @@ func (s *Service) UndoWriteReceipt(ctx context.Context, sessionID, receiptID int
 			return err
 		}
 		row, err = tx.MarkAgentWriteReceiptUndone(ctx, db.MarkAgentWriteReceiptUndoneParams{
-			ID: receiptID, UndoneAt: ptr(s.now().UnixMilli()),
+			ID: receiptID, UndoneAt: ptr(s.now().Unix()),
 		})
 		if err != nil {
 			return err

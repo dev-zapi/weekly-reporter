@@ -24,7 +24,7 @@ var collectSourcesTool = aiclient.Tool{
 	Parameters: json.RawMessage(`{
 	  "type":"object","required":["operation","params"],"additionalProperties":false,
 	  "properties":{
-	    "operation":{"type":"string","enum":["list","get","sync"]},
+
 	    "reason":{"type":"string","description":"Required for sync. Explain why the user wants to sync."},
 	    "params":{"type":"object","additionalProperties":false,"properties":{
 	      "id":{"type":"integer","minimum":1,"description":"Source ID for get."},

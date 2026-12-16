@@ -70,6 +70,22 @@ func (h handlers) confirmChanges(w http.ResponseWriter, r *http.Request) {
 	writePendingJSON(w, systemagent.PendingChangePage{Changes: changes}, err)
 }
 
+func (h handlers) discardChanges(w http.ResponseWriter, r *http.Request) {
+	sessionID, ok := pathID(w, r, "sessionID")
+	if !ok {
+		return
+	}
+	var request struct {
+		Changes []systemagent.PendingSelection `json:"changes"`
+	}
+	if !decodeRequest(w, r, 8000, &request) {
+		writePendingJSON(w, nil, systemagent.ErrInvalidPendingSelection)
+		return
+	}
+	changes, err := h.service.DiscardPendingChanges(r.Context(), sessionID, request.Changes)
+	writePendingJSON(w, systemagent.PendingChangePage{Changes: changes}, err)
+}
+
 func (h handlers) discardChange(w http.ResponseWriter, r *http.Request) {
 	sessionID, sessionOK := pathID(w, r, "sessionID")
 	if !sessionOK {

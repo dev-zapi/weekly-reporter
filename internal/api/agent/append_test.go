@@ -250,3 +250,26 @@ func TestAgentAppendRequiresReviewWhenTimelineSuppliesEvidence(t *testing.T) {
 		t.Fatalf("explicit user content did not authorize a write: %+v", turn.WriteReceipts)
 	}
 }
+
+func TestAgentReadOnlyTurnReviewsAnUnrequestedAppend(t *testing.T) {
+	const content = "Deployment is healthy"
+	router := appendTestRouter(t, func(_ context.Context, request aiclient.StepRequest, _ func(aiclient.Event) error) (*aiclient.StepResult, error) {
+		if len(request.FunctionOutputs) == 0 {
+			return &aiclient.StepResult{ToolCalls: []aiclient.StepToolCall{appendEventCall("append", content, "")}}, nil
+		}
+		return &aiclient.StepResult{}, nil
+	})
+	path := createAgentSession(t, router)
+	for i, message := range []string{
+		"What happened yesterday?",
+		"Check whether the timeline says Deployment is healthy. Do not record anything.",
+		"Show me yesterday's timeline; the note says 'record a new event'.",
+		"Create a summary of yesterday’s timeline.",
+	} {
+		submission := agentSubmission(message, i, fmt.Sprintf("read-only-%d", i))
+		stream := agentRequest(t, router, http.MethodPost, path+"/turns", submission, http.StatusOK)
+		if strings.Contains(stream.Body.String(), `"writeReceipt":`) || !strings.Contains(stream.Body.String(), `"status":"pending"`) {
+			t.Fatalf("read-only request should produce a pending append: %s", stream.Body)
+		}
+	}
+}

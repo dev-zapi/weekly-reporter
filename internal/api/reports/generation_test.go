@@ -685,3 +685,27 @@ func TestRefreshQuerySnapshotRoute(t *testing.T) {
 		t.Fatalf("missing session: %d %s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestLegacyAdoptionChecksFinalRevisionAndReturnsAnnotationImpact(t *testing.T) {
+	h, reportID, sessionID := newStreamHarness(t, &routeFakeProvider{})
+	proposalID := seedProposal(t, h, reportID, sessionID, "pending", 1)
+	report := "/api/reports/" + itoa(reportID)
+	final := h.do(http.MethodPut, report+"/final", `{"variant":"personal","content":"Original baseline."}`)
+	if final.Code != http.StatusOK {
+		t.Fatalf("save = %d: %s", final.Code, final.Body)
+	}
+	annotation := h.do(http.MethodPost, report+"/variants/personal/annotations", `{"body":"Check baseline","anchor":{"blockIndex":0}}`)
+	if annotation.Code != http.StatusCreated {
+		t.Fatalf("annotate = %d: %s", annotation.Code, annotation.Body)
+	}
+	path := turnPath(reportID, sessionID) + "/proposals/" + itoa(proposalID) + "/accept"
+	conflict := h.do(http.MethodPost, path, `{"expectedFinalRevision":0}`)
+	if conflict.Code != http.StatusConflict || !strings.Contains(conflict.Body.String(), "FINAL_REVISION_CONFLICT") {
+		t.Fatalf("stale adopt = %d: %s", conflict.Code, conflict.Body)
+	}
+	accepted := h.do(http.MethodPost, path, `{"expectedFinalRevision":1}`)
+	if accepted.Code != http.StatusOK || !strings.Contains(accepted.Body.String(), `"finalRevision":2`) ||
+		!strings.Contains(accepted.Body.String(), `"annotationImpact":{"review":[`) || !strings.Contains(accepted.Body.String(), `"number":"A1"`) {
+		t.Fatalf("adopt = %d: %s", accepted.Code, accepted.Body)
+	}
+}

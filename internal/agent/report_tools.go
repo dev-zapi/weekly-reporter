@@ -24,7 +24,7 @@ var reportsTool = aiclient.Tool{
 	Parameters: json.RawMessage(`{
 	  "type":"object","required":["operation","params"],"additionalProperties":false,
 	  "properties":{
-	    "operation":{"type":"string","enum":["list","search","get","preview","create","update","delete","regenerate_source","read_writing_inputs"]},
+
 	    "params":{"type":"object","additionalProperties":false,"properties":{
 	      "id":{"type":"integer","minimum":1,"description":"The report ID for get, update, delete, regenerate_source or read_writing_inputs."},
 	      "audience":{"type":"string","enum":["leadership","personal"],"description":"Required for get, preview, search and read_writing_inputs."},
@@ -74,10 +74,9 @@ func (params reportWeekParams) parse() (wiretime.OffsetInstant, wiretime.OffsetI
 }
 
 func (s *Service) runReportTool(
-	ctx context.Context, prepared PreparedTurn, turn *Turn, record *ToolRecord, input toolInput,
+	ctx context.Context, prepared PreparedTurn, turn *Turn, record *ToolRecord, operation string, input toolInput,
 	evidence *ChangeEvidence, save func(*db.Queries) error,
 ) error {
-	operation := "reports." + input.Operation
 	switch input.Operation {
 	case "list", "search", "get", "preview", "read_writing_inputs":
 		if input.Reason != "" {
@@ -303,8 +302,9 @@ func (s *Service) appendReport(
 	key := appendKey(turn.ID, reportCreateOperation, canonical)
 	message := strings.Join(strings.Fields(turn.Message), " ")
 	// Anything derived from earlier reads needs review unless the user message supplies the full write arguments.
-	if evidence != nil && !(strings.Contains(message, strings.Join(strings.Fields(params.Title), " ")) &&
-		strings.Contains(message, params.WeekStart) && strings.Contains(message, params.WeekEnd)) {
+	argumentsFromUser := strings.Contains(message, strings.Join(strings.Fields(params.Title), " ")) &&
+		strings.Contains(message, params.WeekStart) && strings.Contains(message, params.WeekEnd)
+	if appendRequiresReview(reportCreateOperation, reportAppendRequested(turn.Message, params.Title), evidence, argumentsFromUser) {
 		if found, err := s.reuseAppend(ctx, record, key, save); found || err != nil {
 			return err
 		}

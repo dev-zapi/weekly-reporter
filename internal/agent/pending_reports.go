@@ -144,38 +144,20 @@ func previewSourceRegeneration(ctx context.Context, tx *db.Queries, raw json.Raw
 	if bundle == nil {
 		return pendingPreview{}, sql.ErrNoRows
 	}
-	// Match the existing HTTP regeneration window for stored date-only weeks.
-	drafts, err := reports.PreviewReportSourceDrafts(ctx, tx, bundle.Report.WeekStart, bundle.Report.WeekEnd, time.UTC, time.UTC)
+	variants, revision, err := reports.PreviewSourceRegeneration(ctx, tx, params.ID)
 	if err != nil {
 		return pendingPreview{}, err
 	}
-	revision := int64(0)
-	for _, variant := range bundle.Variants {
-		revision = max(revision, variant.SourceRevision)
-	}
-	diff := make([]ChangeDiff, 0, len(drafts)*3)
-	for _, draft := range drafts {
-		before, status, nextStatus := "", "none", "none"
-		var beforeRevision int64
-		if draft.Variant == "personal" && bundle.Report.LegacyFinalRevision > 0 && bundle.Report.Content != "" {
-			status, nextStatus = "current", "stale"
-		}
-		for _, variant := range bundle.Variants {
-			if variant.Variant == draft.Variant {
-				before, status, nextStatus = variant.SourceDraft, variant.FinalStatus, "none"
-				beforeRevision = variant.SourceRevision
-				if variant.FinalContent != nil && *variant.FinalContent != "" {
-					nextStatus = "stale"
-				}
-				break
-			}
-		}
+	drafts := make([]reports.PreviewVariant, 0, len(variants))
+	diff := make([]ChangeDiff, 0, len(variants)*3)
+	for _, variant := range variants {
+		drafts = append(drafts, variant.PreviewVariant)
 		diff = append(diff,
-			ChangeDiff{Target: draft.Variant, Field: "Source revision", Before: beforeRevision, After: revision + 1},
-			ChangeDiff{Target: draft.Variant, Field: "Source draft", Before: draftExcerpt(before), After: draftExcerpt(draft.SourceDraft)},
+			ChangeDiff{Target: variant.Variant, Field: "Source revision", Before: variant.PreviousSourceRevision, After: revision},
+			ChangeDiff{Target: variant.Variant, Field: "Source draft", Before: draftExcerpt(variant.PreviousSourceDraft), After: draftExcerpt(variant.SourceDraft)},
 		)
-		if status != nextStatus {
-			diff = append(diff, ChangeDiff{Target: draft.Variant, Field: "Final status", Before: status, After: nextStatus})
+		if variant.PreviousFinalStatus != variant.FinalStatus {
+			diff = append(diff, ChangeDiff{Target: variant.Variant, Field: "Final status", Before: variant.PreviousFinalStatus, After: variant.FinalStatus})
 		}
 	}
 	return pendingPreview{

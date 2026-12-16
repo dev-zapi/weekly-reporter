@@ -128,14 +128,14 @@ func (s *Service) PrepareSyncConfirmation(ctx context.Context, sessionID int64, 
 		if retryTurnID != 0 {
 			message = "Retry collection sync"
 		}
-		session, err := tx.AdvanceAgentSession(ctx, db.AdvanceAgentSessionParams{ID: sessionID, UpdatedAt: now.UnixMilli(), Title: message})
+		session, err := tx.AdvanceAgentSession(ctx, db.AdvanceAgentSessionParams{ID: sessionID, UpdatedAt: now.Unix(), Title: message})
 		if err != nil {
 			return err
 		}
 		execution, err := tx.CreateAgentTurn(ctx, db.CreateAgentTurnParams{
 			SessionID: sessionID, ExpectedSessionVersion: session.Version - 1,
 			ClientSubmissionID: fmt.Sprintf("collect-sync:%d:%d", row.ID, session.Version),
-			Message:            message, TimeZone: original.TimeZone, CreatedAt: now.UnixMilli(),
+			Message:            message, TimeZone: original.TimeZone, CreatedAt: now.Unix(),
 		})
 		if err != nil {
 			return err
@@ -153,7 +153,7 @@ func (s *Service) PrepareSyncConfirmation(ctx context.Context, sessionID int64, 
 		switch row.Status {
 		case "pending":
 			_, err = tx.ResolveAgentPendingChange(ctx, db.ResolveAgentPendingChangeParams{
-				ID: row.ID, Status: "confirmed", ResultJson: ptr(string(raw)), ResolvedAt: ptr(now.UnixMilli()),
+				ID: row.ID, Status: "confirmed", ResultJson: ptr(string(raw)), ResolvedAt: ptr(now.Unix()),
 			})
 		case "confirmed":
 			err = updateSyncReceipt(ctx, tx, receipt, string(raw))
@@ -350,7 +350,7 @@ func (s *Service) finishSync(prepared PreparedSync, stopped, interrupted bool) (
 			return err
 		}
 		return tx.FinishAgentTurn(ctx, db.FinishAgentTurnParams{
-			ID: prepared.Turn.ID, Status: status, StepsJson: string(steps), ErrorMessage: message, FinishedAt: ptr(s.now().UnixMilli()),
+			ID: prepared.Turn.ID, Status: status, StepsJson: string(steps), ErrorMessage: message, FinishedAt: ptr(s.now().Unix()),
 		})
 	})
 	return status, receipt, err

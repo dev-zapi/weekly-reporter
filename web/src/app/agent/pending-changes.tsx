@@ -47,8 +47,8 @@ export function PendingChanges({ path, refreshKey, disabled, onConfirmSync }: {
     setError('')
     const confirm = action === 'confirm'
     try {
-      if (confirm) {
-        await sessionJSON<PendingChangePage>(`${endpoint}/confirm`, {
+      if (confirm || changes.length > 1) {
+        await sessionJSON<PendingChangePage>(`${endpoint}/${action}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -96,9 +96,14 @@ export function PendingChanges({ path, refreshKey, disabled, onConfirmSync }: {
       <h2>Pending changes</h2>
       {error && <p className={styles.error} role="alert">{error}</p>}
       {selection.length > 0 && (
-        <Button size="sm" disabled={disabled || saving} onClick={() => void mutate(selection, 'confirm')}>
-          Confirm selected ({selection.length})
-        </Button>
+        <div className={styles.changeActions}>
+          <Button size="sm" disabled={disabled || saving} onClick={() => void mutate(selection, 'confirm')}>
+            Confirm selected ({selection.length})
+          </Button>
+          <Button size="sm" variant="outline" disabled={disabled || saving} onClick={() => void mutate(selection, 'discard')}>
+            Discard selected ({selection.length})
+          </Button>
+        </div>
       )}
       {lists.pending.map((change) => (
         <ChangeCard key={change.id} value={change}>

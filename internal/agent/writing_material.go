@@ -20,7 +20,7 @@ type WritingMaterialReceipt struct {
 }
 
 func writingMaterialFromRow(row db.AgentWritingMaterial) (WritingMaterialReceipt, error) {
-	material := WritingMaterialReceipt{ReceiptID: row.ID, TurnID: row.TurnID, CreatedAt: row.CreatedAt}
+	material := WritingMaterialReceipt{ReceiptID: row.ID, TurnID: row.TurnID, CreatedAt: agentWireTimestamp(row.CreatedAt)}
 	err := json.Unmarshal([]byte(row.MaterialJson), &material.WritingInputs)
 	return material, err
 }
@@ -72,7 +72,7 @@ func (s *Service) readWritingMaterial(
 			}
 			row, err = tx.CreateAgentWritingMaterial(ctx, db.CreateAgentWritingMaterialParams{
 				TurnID: turn.ID, ToolCallID: record.ID, ReportID: inputs.ReportID, Audience: inputs.Audience,
-				SourceRevision: inputs.SourceRevision, MaterialJson: string(material), CreatedAt: s.now().UnixMilli(),
+				SourceRevision: inputs.SourceRevision, MaterialJson: string(material), CreatedAt: s.now().Unix(),
 			})
 			if err != nil {
 				return err

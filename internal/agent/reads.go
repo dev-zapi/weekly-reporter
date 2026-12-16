@@ -52,6 +52,9 @@ func (s *Service) readTool(ctx context.Context, prepared PreparedTurn, operation
 	case "ai_styles.get":
 		source = "AI writing styles"
 		result, err = readStyleTool(ctx, s.queries, "get", raw)
+	case "agent_sessions.list", "agent_sessions.get":
+		source = "Agent session headers"
+		result, err = s.readAgentSessions(ctx, prepared.sessionID, operation, raw)
 	case "pending_changes.list":
 		source = "Agent session"
 		untrusted = false
@@ -260,4 +263,33 @@ func boundedValue(value any) any {
 func validPendingStatus(status string, allowResolved bool) bool {
 	return status == "" || status == "pending" || status == "confirmed" ||
 		status == "discarded" || (allowResolved && status == "resolved")
+}
+
+func (s *Service) readAgentSessions(ctx context.Context, sessionID int64, operation string, raw json.RawMessage) (any, error) {
+	if operation == "agent_sessions.list" {
+		var params struct {
+			Before   *int64 `json:"before"`
+			Archived bool   `json:"archived"`
+		}
+		if err := decodeObject(string(raw), &params); err != nil || (params.Before != nil && *params.Before < 1) {
+			return nil, readInputError("agent_sessions.list accepts a positive before cursor and an optional archived filter")
+		}
+		var before int64
+		if params.Before != nil {
+			before = *params.Before
+		}
+		return s.Sessions(ctx, before, params.Archived)
+	}
+
+	var params struct {
+		ID *int64 `json:"id"`
+	}
+	if err := decodeObject(string(raw), &params); err != nil || (params.ID != nil && *params.ID < 1) {
+		return nil, readInputError("agent_sessions.get accepts a positive session id")
+	}
+	if params.ID != nil && *params.ID != sessionID {
+		return nil, sql.ErrNoRows
+	}
+	row, err := s.queries.GetAgentSession(ctx, sessionID)
+	return sessionFromRow(row), err
 }

@@ -16,36 +16,6 @@ import (
 
 var errPendingTarget = errors.New("change target is unavailable")
 
-var pendingOperations = map[string]pendingOperation{
-	"reports.create":            {preview: previewReportCreate, apply: applyReportCreate},
-	"reports.update":            {preview: previewReportUpdate, apply: applyReportUpdate},
-	"reports.delete":            {preview: previewReportDelete, apply: applyReportDelete},
-	"reports.regenerate_source": {preview: previewSourceRegeneration, apply: applySourceRegeneration},
-	syncOperation:               {preview: previewSync},
-	"events.create":             {preview: previewEventCreate, apply: applyEventCreate},
-	"events.update":             {preview: previewEventUpdate, apply: applyEventUpdate},
-	"events.delete":             {preview: previewEventDelete, apply: applyEventDelete},
-	planCreateOperation:         planPending(previewPlanCreate, applyPlanCreate),
-	"plans.update":              planPending(previewPlanUpdate, applyPlanUpdate),
-	"plans.delete":              planPending(previewPlanDelete, applyPlanDelete),
-	"plans.defer":               planPending(previewPlanDefer, applyPlanDefer),
-	planCommentAddOperation:     planPending(previewPlanCommentAdd, applyPlanCommentAdd),
-	"plan_comments.delete":      planPending(previewPlanCommentDelete, applyPlanCommentDelete),
-	"templates.create":          materialOperation("create", prepareTemplateChange),
-	"templates.clone":           materialOperation("clone", prepareTemplateChange),
-	"templates.update":          materialOperation("update", prepareTemplateChange),
-	"templates.delete":          materialOperation("delete", prepareTemplateChange),
-	"ai_styles.create":          materialOperation("create", prepareStyleChange),
-	"ai_styles.update":          materialOperation("update", prepareStyleChange),
-	"ai_styles.delete":          materialOperation("delete", prepareStyleChange),
-	"ai_styles.set_default":     materialOperation("set_default", prepareStyleChange),
-	"tags.rename":               {preview: previewTagRename, apply: applyTagRename},
-	"tags.delete":               {preview: previewTagDelete, apply: applyTagDelete},
-	annotationReplyOperation: planPending(previewAnnotationReply, func(ctx context.Context, tx *db.Queries, params annotationReplyParams, now int64) (any, error) {
-		return applyAnnotationReply(ctx, tx, params, now)
-	}),
-}
-
 type eventCreateParams struct {
 	Content   string `json:"content"`
 	EventTime int64  `json:"eventTime"`

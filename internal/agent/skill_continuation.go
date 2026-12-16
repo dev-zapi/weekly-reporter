@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -17,10 +18,11 @@ import (
 // A continuation reuses results from its explicit lineage. A new turn can
 // still perform a new operation using the usual domain rules.
 type skillContinuation struct {
-	effects   map[string]ToolRecord
-	materials map[string]WritingMaterialReceipt
-	proposals []db.AgentFinalProposal
-	receipts  string
+	effects         map[string]ToolRecord
+	materials       map[string]WritingMaterialReceipt
+	proposals       []db.AgentFinalProposal
+	receipts        string
+	annotationTurns map[int64]Turn
 }
 
 func (s *Service) skillContinuation(ctx context.Context, sessionID int64, turn *Turn) (*skillContinuation, error) {
@@ -29,6 +31,7 @@ func (s *Service) skillContinuation(ctx context.Context, sessionID int64, turn *
 	}
 	continuation := &skillContinuation{
 		effects: make(map[string]ToolRecord), materials: make(map[string]WritingMaterialReceipt),
+		annotationTurns: make(map[int64]Turn),
 	}
 	seenChanges := make(map[int64]bool)
 	seenWrites := make(map[int64]bool)
@@ -46,11 +49,14 @@ func (s *Service) skillContinuation(ctx context.Context, sessionID int64, turn *
 	for _, row := range rows {
 		if row.ID == turn.Skill.WorkflowTurnID {
 			continuation.receipts = fmt.Sprintf("Continuing skill workflow from turn %d. Original request time: %s. Original browser timezone: %s. Use the saved effective dates when continuing its original scope.\n",
-				row.ID, time.UnixMilli(row.CreatedAt).UTC().Format(time.RFC3339), row.TimeZone)
+				row.ID, time.Unix(row.CreatedAt, 0).UTC().Format(time.RFC3339), row.TimeZone)
 		}
 		origin, err := loadTurn(ctx, s.queries, row)
 		if err != nil {
 			return nil, err
+		}
+		if turn.Skill.ID == weeklyReportWriting {
+			continuation.annotationTurns[origin.ID] = origin
 		}
 		for _, step := range origin.Steps {
 			for _, record := range step.Tools {
@@ -228,4 +234,48 @@ func (continuation *skillContinuation) receiptSize() int {
 		return 0
 	}
 	return len(continuation.receipts) + messageOverhead
+}
+
+var continueWritingRequest = regexp.MustCompile(`(?i)^\s*(?:(?:please|can you|could you)\s+)?(?:continue|resume)\b|^\s*(?:请|請)?(?:继续|繼續)`)
+
+// The exact resumed turn and its explicit ancestry can supply annotation
+// authorization. A switch to unrelated materials ends that inheritance.
+func (continuation *skillContinuation) annotationOrigins(turn *Turn, material *WritingMaterialReceipt) []Turn {
+	if continuation == nil || material == nil || turn.Skill == nil || annotationDeclined.MatchString(turn.Message) ||
+		(turn.skillSelection.ResumeTurnID == 0 && !continueWritingRequest.MatchString(turn.Message)) {
+		return nil
+	}
+	scope := annotationScope{ReportID: material.ReportID, Audience: material.Audience}
+	if !scope.requestedBy(turn) || (turn.PageContext != nil && turn.PageContext.ReportID > 0 && turn.PageContext.ReportID != scope.ReportID) {
+		return nil
+	}
+	var lineage []Turn
+	for id := turn.Skill.ResumeTurnID; id != 0; {
+		origin, ok := continuation.annotationTurns[id]
+		if !ok || !scope.requestedBy(&origin) || annotationDeclined.MatchString(origin.Message) {
+			return nil
+		}
+		var selected WritingMaterialReceipt
+		for _, step := range origin.Steps {
+			for _, record := range step.Tools {
+				if record.Receipt != nil && record.Receipt.Operation == readWritingInputsOperation {
+					if json.Unmarshal(record.Receipt.Result, &selected) != nil {
+						return nil
+					}
+				}
+			}
+		}
+		if selected.ReceiptID != material.ReceiptID || !scope.matches(&selected) {
+			return nil
+		}
+		lineage = append(lineage, origin)
+		if annotationRequested(origin.Message) {
+			return lineage
+		}
+		if origin.Skill == nil || origin.Skill.ResumeTurnID >= id {
+			return nil
+		}
+		id = origin.Skill.ResumeTurnID
+	}
+	return nil
 }

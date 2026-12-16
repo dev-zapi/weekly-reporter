@@ -150,6 +150,15 @@ test('Preview edited anchors, then confirm one of two locations from the mobile 
     await page.goto(`/edit/${reportID}?audience=leadership`)
     await page.getByRole('tab', { name: 'Edit final' }).click()
     const editor = page.locator('.milkdown .ProseMirror')
+    const save = page.getByRole('button', { name: 'Save', exact: true })
+    await page.route(`**${path}/preview-impact`, (route) => route.fulfill({
+      status: 500, json: { error: 'Preview unavailable' },
+    }), { times: 1 })
+    await editor.fill('An unreviewed draft.')
+    await expect(save).toBeDisabled()
+    await expect(page.getByRole('alert').filter({ hasText: 'Preview unavailable' })).toBeVisible()
+    await expect(save).toBeDisabled()
+
     await editor.fill('Orion went live.')
     await editor.press('End')
     await editor.press('Enter')
@@ -157,7 +166,12 @@ test('Preview edited anchors, then confirm one of two locations from the mobile 
     const preview = page.getByRole('region', { name: 'Annotation impact preview' })
     await expect(preview.getByText('1 to review')).toBeVisible({ timeout: 5000 })
     await expect(preview.getByText('Ambiguous quote')).toBeVisible()
-    await page.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(save).toBeEnabled()
+    await editor.press('End')
+    await editor.pressSequentially(' Now.')
+    await expect(save).toBeDisabled()
+    await expect(preview.getByText('Ambiguous quote')).toBeVisible()
+    await save.click()
     await expect(page.getByRole('region', { name: 'Saved annotation impact' }).getByText('1 to review')).toBeVisible()
 
     await page.setViewportSize({ width: 390, height: 844 })
@@ -171,9 +185,36 @@ test('Preview edited anchors, then confirm one of two locations from the mobile 
     await page.getByRole('button', { name: 'Save anchor' }).click()
     await expect(page.getByText('Reanchored', { exact: true })).toBeVisible()
     detail = await (await request.get(`${path}/A1`)).json()
-    expect(detail.anchor.block.text).toBe('Orion is ready.')
+    expect(detail.anchor.block.text).toBe('Orion is ready. Now.')
     expect(detail.revision).toBe(2)
   } finally {
     await request.delete(`/api/reports/${reportID}`)
+  }
+})
+
+test('a final without annotations saves after its empty impact preview', async ({ page, request }) => {
+  const report = await request.post('/api/reports', {
+    data: {
+      title: 'Final without annotations',
+      weekStart: '2027-11-07T00:00:00.000Z',
+      weekEnd: '2027-11-12T00:00:00.000Z',
+    },
+  })
+  expect(report.status()).toBe(201)
+  const { report: { id } } = await report.json()
+  try {
+    const final = await request.put(`/api/reports/${id}/final`, {
+      data: { variant: 'personal', content: 'Original clean final.' },
+    })
+    expect(final.ok()).toBe(true)
+    await page.goto(`/edit/${id}?audience=personal`)
+    await page.getByRole('tab', { name: 'Edit final' }).click()
+    await page.locator('.milkdown .ProseMirror').fill('Verified clean final.')
+    const preview = page.getByRole('region', { name: 'Annotation impact preview' })
+    await expect(preview.getByText('No anchor changes.')).toBeVisible()
+    await page.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(page.getByTestId('final-report-body').getByText('Verified clean final.')).toBeVisible()
+  } finally {
+    await request.delete(`/api/reports/${id}`)
   }
 })

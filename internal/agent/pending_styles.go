@@ -19,7 +19,7 @@ var stylesTool = aiclient.Tool{
 	Parameters: json.RawMessage(`{
 		"type":"object","required":["operation","params"],"additionalProperties":false,
 		"properties":{
-			"operation":{"type":"string","enum":["list","get","create","update","delete","set_default"]},
+
 			"reason":{"type":"string","description":"Required for create, update, delete and set_default."},
 			"params":{"type":"object","additionalProperties":false,"properties":{
 				"id":{"type":"integer","minimum":1,"description":"Style ID for get, update, delete or set_default. Use id or key."},

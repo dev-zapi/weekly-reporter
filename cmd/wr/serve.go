@@ -108,7 +108,7 @@ func runServe(args []string) error {
 		return err
 	}
 
-	recoveredAt := time.Now().UnixMilli()
+	recoveredAt := time.Now().Unix()
 	recoveryCtx := context.Background()
 	if err := queries.InImmediateTx(recoveryCtx, func(tx *db.Queries) error {
 		if err := tx.RecoverAgentSyncReceipts(recoveryCtx); err != nil {

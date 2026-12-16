@@ -67,10 +67,7 @@ func (s *Service) LegacyFinalSource(ctx context.Context, reportID int64, audienc
 func finalSource(kind string, proposalID, sessionID, sourceRevision int64, adoptedAt *int64) FinalSource {
 	source := FinalSource{Kind: kind, ProposalID: proposalID, SessionID: sessionID, SourceRevision: sourceRevision}
 	if adoptedAt != nil {
-		source.AdoptedAt = *adoptedAt
-		if kind == "legacy" {
-			source.AdoptedAt *= 1_000
-		}
+		source.AdoptedAt = agentWireTimestamp(*adoptedAt)
 	}
 	return source
 }

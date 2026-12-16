@@ -125,8 +125,9 @@ func (s *Service) proposeFinal(ctx context.Context, prepared PreparedTurn, turn 
 		record.ErrorCode = "WRITING_MATERIAL_REQUIRED"
 		return nil
 	}
-	if len(input.AnnotationHandling) > 0 && (!annotationRequested(turn.Message) ||
-		!(annotationScope{ReportID: input.ReportID, Audience: input.Audience}).requestedBy(turn)) {
+	scope := annotationScope{ReportID: input.ReportID, Audience: input.Audience}
+	if len(input.AnnotationHandling) > 0 && (!scope.requestedBy(turn) ||
+		(!annotationRequested(turn.Message) && len(continuation.annotationOrigins(turn, selected)) == 0)) {
 		record.Error, record.ErrorCode = "Include annotation actions only for the requested report and audience.", "ANNOTATION_REQUEST_REQUIRED"
 		return nil
 	}
@@ -174,7 +175,7 @@ func (s *Service) proposeFinal(ctx context.Context, prepared PreparedTurn, turn 
 		row, err := tx.CreateAgentFinalProposal(ctx, db.CreateAgentFinalProposalParams{
 			SessionID: prepared.sessionID, TurnID: turn.ID, WritingMaterialID: material.ReceiptID,
 			ReportID: material.ReportID, VariantID: material.VariantID, Audience: material.Audience,
-			SourceRevision: material.SourceRevision, Content: input.Content, SummaryJson: string(summary), CreatedAt: s.now().UnixMilli(),
+			SourceRevision: material.SourceRevision, Content: input.Content, SummaryJson: string(summary), CreatedAt: s.now().Unix(),
 			AnnotationHandlingJson: string(handling),
 		})
 		if errors.Is(err, sql.ErrNoRows) {
@@ -231,7 +232,7 @@ func (s *Service) ReviewProposal(ctx context.Context, sessionID, proposalID int6
 			return err
 		}
 		review = ProposalReview{
-			ProposalRef: proposalRef(row), Content: row.Content, CreatedAt: row.CreatedAt, ReviewedAt: row.ReviewedAt,
+			ProposalRef: proposalRef(row), Content: row.Content, CreatedAt: agentWireTimestamp(row.CreatedAt), ReviewedAt: agentWireOptionalTimestamp(row.ReviewedAt),
 			WritingMaterial: material,
 		}
 		if err := json.Unmarshal([]byte(row.SummaryJson), &review.Summary); err != nil {
@@ -252,7 +253,7 @@ func (s *Service) ReviewProposal(ctx context.Context, sessionID, proposalID int6
 				return err
 			}
 			for _, edit := range edits {
-				review.DirectEdits = append(review.DirectEdits, FinalDirectEdit{FinalRevision: edit.FinalRevision, CreatedAt: edit.CreatedAt * 1_000})
+				review.DirectEdits = append(review.DirectEdits, FinalDirectEdit{FinalRevision: edit.FinalRevision, CreatedAt: agentWireTimestamp(edit.CreatedAt)})
 			}
 			return nil
 		}
@@ -387,7 +388,7 @@ func (s *Service) AcceptProposal(ctx context.Context, sessionID, proposalID, exp
 			return err
 		}
 		_, err = tx.AcceptAgentFinalProposal(ctx, db.AcceptAgentFinalProposalParams{
-			ID: row.ID, ReviewedAt: ptr(now.UnixMilli()), AdoptedBaselineContent: &saved.BaselineContent, AdoptionReceiptJson: ptr(string(raw)),
+			ID: row.ID, ReviewedAt: ptr(now.Unix()), AdoptedBaselineContent: &saved.BaselineContent, AdoptionReceiptJson: ptr(string(raw)),
 		})
 		return err
 	})
@@ -405,7 +406,7 @@ func (s *Service) RejectProposal(ctx context.Context, sessionID, proposalID int6
 		case "accepted":
 			return ErrProposalReviewed
 		case "pending":
-			row, err = tx.RejectAgentFinalProposal(ctx, db.RejectAgentFinalProposalParams{ID: row.ID, ReviewedAt: ptr(s.now().UnixMilli())})
+			row, err = tx.RejectAgentFinalProposal(ctx, db.RejectAgentFinalProposalParams{ID: row.ID, ReviewedAt: ptr(s.now().Unix())})
 			if err != nil {
 				return err
 			}

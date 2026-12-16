@@ -309,3 +309,43 @@ test('reviews a batch of event and tag changes and keeps discard and confirmatio
     await request.delete('/api/e2e/fixtures', { data: { eventIds: [event.id, tagged.id, kept.id] } })
   }
 })
+
+test('a read-only turn sends attempted appends to review and can discard them together', async ({ page, request }) => {
+  const config = await request.put('/api/settings/ai', {
+    data: { protocol: 'openai-compatible', apiUrl: SCRIPTED_AI_URL, apiKey: 'e2e-scripted', model: 'e2e-scripted' },
+  })
+  expect(config.ok()).toBeTruthy()
+  await page.goto('/agent')
+  await page.getByRole('button', { name: 'New session' }).click()
+
+  const contents = ['Unrequested first timeline entry', 'Unrequested second timeline entry']
+  await page.getByRole('textbox', { name: 'Message' }).fill(scriptedInstruction('Show yesterday’s timeline.', {
+    steps: [{
+      kind: 'stream',
+      toolCalls: contents.map((content) => ({
+        name: 'events',
+        arguments: { operation: 'create', params: { content }, reason: 'The user asked me to record this.' },
+      })),
+    }, {
+      kind: 'stream',
+      requiredToolOutput: ['"status":"pending"'],
+      text: 'These changes need review.',
+    }],
+  }))
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(page.getByText('These changes need review.')).toBeVisible()
+  const pending = page.getByRole('region', { name: 'Pending changes' })
+  const cards = pending.getByText('New manual event', { exact: true })
+  await expect(cards).toHaveCount(2)
+  await cards.first().click()
+  await cards.last().click()
+  const changes = pending.getByRole('checkbox', { name: 'Select New manual event' })
+  await expect(changes).toHaveCount(2)
+  await expect(page.getByRole('region', { name: 'Write receipts' })).toHaveCount(0)
+  await changes.first().check()
+  await changes.last().check()
+  await pending.getByRole('button', { name: 'Discard selected (2)' }).click()
+  await expect(changes).toHaveCount(0)
+  await pending.getByText('Change receipts').click()
+  await expect(pending.getByText('Discarded', { exact: true })).toHaveCount(2)
+})

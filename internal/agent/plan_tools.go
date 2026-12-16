@@ -29,7 +29,7 @@ var plansTool = aiclient.Tool{
 	Parameters: json.RawMessage(`{
 		"type":"object","required":["operation","params"],"additionalProperties":false,
 		"properties":{
-			"operation":{"type":"string","enum":["list","get","fulfillment","create","update","delete","defer"]},
+
 			"reason":{"type":"string","description":"Required for create, update, delete and defer."},
 			"params":{"type":"object","additionalProperties":false,"properties":{
 				"id":{"type":"integer","minimum":1,"description":"Plan item ID for get, fulfillment, update, delete or defer."},
@@ -61,7 +61,7 @@ var planCommentsTool = aiclient.Tool{
 	Parameters: json.RawMessage(`{
 		"type":"object","required":["operation","params"],"additionalProperties":false,
 		"properties":{
-			"operation":{"type":"string","enum":["list","add","delete"]},
+
 			"reason":{"type":"string","description":"Required for add and delete."},
 			"params":{"type":"object","required":["id"],"additionalProperties":false,"properties":{
 				"id":{"type":"integer","minimum":1,"description":"Plan item ID."},
@@ -323,7 +323,7 @@ func (s *Service) appendPlan(
 		return err
 	}
 	key := appendKey(turn.ID, operation, raw)
-	if evidence != nil && !planAppendFromMessage(turn.Message, params) {
+	if appendRequiresReview(operation, appendRequested(turn.Message, operation), evidence, planAppendFromMessage(turn.Message, params)) {
 		if found, err := s.reuseAppend(ctx, record, key, save); found || err != nil {
 			return err
 		}

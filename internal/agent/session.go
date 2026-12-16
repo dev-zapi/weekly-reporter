@@ -148,7 +148,7 @@ type PreparedTurn struct {
 
 func (s *Service) CreateSession(ctx context.Context) (Session, error) {
 	row, err := s.queries.CreateAgentSession(ctx, db.CreateAgentSessionParams{
-		Title: "Untitled session", Instructions: instructions, CreatedAt: s.now().UnixMilli(),
+		Title: "Untitled session", Instructions: instructions, CreatedAt: s.now().Unix(),
 	})
 	return sessionFromRow(row), err
 }
@@ -209,7 +209,7 @@ func (s *Service) UpdateSession(ctx context.Context, sessionID int64, edit Sessi
 			}
 		}
 		session, err = tx.UpdateAgentSession(ctx, db.UpdateAgentSessionParams{
-			ID: sessionID, Title: title, Archived: archived, UpdatedAt: s.now().UnixMilli(),
+			ID: sessionID, Title: title, Archived: archived, UpdatedAt: s.now().Unix(),
 		})
 		return err
 	})
@@ -385,13 +385,13 @@ func (s *Service) PrepareTurn(ctx context.Context, sessionID int64, submission S
 		if shortened {
 			title += "…"
 		}
-		_, err = tx.AdvanceAgentSession(ctx, db.AdvanceAgentSessionParams{ID: sessionID, UpdatedAt: now.UnixMilli(), Title: title})
+		_, err = tx.AdvanceAgentSession(ctx, db.AdvanceAgentSessionParams{ID: sessionID, UpdatedAt: now.Unix(), Title: title})
 		if err != nil {
 			return err
 		}
 		row, err := tx.CreateAgentTurn(ctx, db.CreateAgentTurnParams{
 			SessionID: sessionID, ExpectedSessionVersion: *submission.ExpectedSessionVersion, ClientSubmissionID: submission.ClientSubmissionID,
-			Message: submission.Message, TimeZone: submission.TimeZone, Protocol: cfg.Client.Protocol, Model: cfg.Client.Model, CreatedAt: now.UnixMilli(),
+			Message: submission.Message, TimeZone: submission.TimeZone, Protocol: cfg.Client.Protocol, Model: cfg.Client.Model, CreatedAt: now.Unix(),
 			ModelParametersJson: ptr(string(parameters)), PageContextJson: pageContext, SkillContextJson: skillContext,
 		})
 		if err != nil {
@@ -462,4 +462,14 @@ func decodeObject(raw string, out any) error {
 		return errors.New("unexpected content after the JSON object")
 	}
 	return nil
+}
+
+// Agent JSON receipts retain Unix milliseconds. SQLite timestamps use seconds.
+func agentWireTimestamp(seconds int64) int64 { return seconds * 1_000 }
+
+func agentWireOptionalTimestamp(seconds *int64) *int64 {
+	if seconds == nil {
+		return nil
+	}
+	return ptr(agentWireTimestamp(*seconds))
 }

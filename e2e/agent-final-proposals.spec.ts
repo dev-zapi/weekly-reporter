@@ -36,7 +36,7 @@ test('reviews old and candidate anchors, then adopts a leadership final and its 
   await expect(page).toHaveURL(/\/agent\/\d+$/)
   const sessionURL = page.url()
   const candidate = '# Leadership delivery\n\nApproved frozen release.'
-  await page.getByRole('textbox', { name: 'Message' }).fill(scriptedInstruction('Draft a leadership final for Release recap and address annotation A1.', {
+  await page.getByRole('textbox', { name: 'Message' }).fill(scriptedInstruction('Use Weekly report writing to draft the leadership final and address annotation A1.', {
     steps: [{
       kind: 'stream',
       toolCalls: [
@@ -54,9 +54,28 @@ test('reviews old and candidate anchors, then adopts a leadership final and its 
         { name: 'report_annotations', arguments: { operation: 'get', params: { reportId: report.id, audience: 'leadership', number: 'A1' } } },
       ],
     }, {
+      kind: 'failure', status: 400, message: 'Writing connection interrupted after reading the annotation.',
+    }],
+  }))
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  const sessionPath = new URL(sessionURL).pathname
+  await expect.poll(async () => {
+    const history = await request.get(`/api/agent/sessions/${sessionPath.split('/').at(-1)}`)
+    expect(history.ok()).toBe(true)
+    return (await history.json()).turns[0]?.status
+  }).toBe('failed')
+
+  await page.reload()
+  await page.getByLabel('Skill', { exact: true }).selectOption({ label: 'Continue Weekly report writing from turn 1' })
+  await page.getByRole('textbox', { name: 'Message' }).fill(scriptedInstruction('Continue writing.', {
+    steps: [{
       kind: 'stream',
-      requiredToolOutput: ['Update the release language', 'ANNOTATION_SCOPE_MISMATCH'],
-      forbiddenRequestText: ['Private annotation'],
+      toolCalls: [{ name: 'reports', arguments: { operation: 'read_writing_inputs', params: { id: report.id, audience: 'leadership' } } }],
+    }],
+    writingSteps: [{
+      kind: 'stream',
+      requiredRequestText: ['Requested annotation read:', 'Update the release language', '"receiptId":1'],
+      forbiddenRequestText: ['Private planning note', 'Fresh evidence outside the frozen draft', 'Private annotation'],
       toolCalls: [{
         name: 'propose_final_report',
         arguments: {
@@ -110,11 +129,15 @@ test('reviews old and candidate anchors, then adopts a leadership final and its 
     revision: 2,
     anchor: { selector: { exact: 'Approved frozen release.' } },
     replies: expect.arrayContaining([
-      expect.objectContaining({ kind: 'reply', body: 'Updated to match the source draft.', author: { kind: 'system-agent', sessionId: 1, turnId: 1 } }),
+      expect.objectContaining({ kind: 'reply', body: 'Updated to match the source draft.', author: { kind: 'system-agent', sessionId: 1, turnId: 2 } }),
     ]),
   })
 
   await review.getByRole('link', { name: 'Return to Agent session' }).click()
   await expect(page).toHaveURL(sessionURL)
   await expect(page.getByRole('link', { name: 'Review leadership final proposal #1' })).toBeVisible()
+  await page.setViewportSize({ width: 1500, height: 900 })
+  await page.goto(`/reports/${report.id}?audience=leadership&annotation=A1`)
+  const replySource = page.getByRole('list', { name: 'Replies to A1' }).getByRole('link', { name: 'Session #1 · Turn #2' }).last()
+  await expect(replySource).toHaveAttribute('href', sessionPath)
 })

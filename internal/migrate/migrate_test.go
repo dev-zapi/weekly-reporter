@@ -626,3 +626,53 @@ func TestModelParameterMigrationBackfillsLegacyConnection(t *testing.T) {
 		t.Fatal("migration did not preserve the connection and historical records with empty new model parameters")
 	}
 }
+
+func TestAgentTimestampMigrationNormalizesOnlyMillisecondRows(t *testing.T) {
+	ctx := context.Background()
+	db := newDB(t)
+	full, err := migrate.DefaultCorpus()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var whens []int64
+	var tags []string
+	baselineSQL := make(map[string]string)
+	for _, entry := range full.Entries() {
+		if entry.Tag == "0055_agent_timestamps_seconds" {
+			break
+		}
+		whens = append(whens, entry.When)
+		tags = append(tags, entry.Tag)
+		baselineSQL[entry.Tag] = string(entry.SQL)
+	}
+	baseline := testCorpus(t, whens, tags, baselineSQL)
+	if _, err := baseline.Migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`
+		INSERT INTO agent_sessions (id, title, instructions, created_at, updated_at)
+		VALUES (1, 'Milliseconds', '', 1797382800123, 1797382800456),
+		       (2, 'Seconds', '', 1797382800, 1797382801);
+		INSERT INTO agent_turns (id, session_id, sequence, client_submission_id, message, time_zone, status, protocol, model, created_at, finished_at)
+		VALUES (1, 1, 1, 'first', 'Question', 'UTC', 'completed', 'openai-compatible', 'scripted', 1797382800123, 1797382801456),
+		       (2, 2, 1, 'second', 'Question', 'UTC', 'running', 'openai-compatible', 'scripted', 1797382802, NULL);
+		INSERT INTO agent_pending_changes (turn_id, operation, params_json, reason, source_json, target, version, before_json, diff_json, result_json, created_at, resolved_at)
+		VALUES (1, 'collect_sources.sync', '{}', 'reason', '{}', 'sources', 'v1', '{}', '[]', '{"until":1797382800123}', 1797382800123, 1797382802456);
+	`); err != nil {
+		t.Fatal(err)
+	}
+	if applied, err := full.Migrate(ctx, db); err != nil || applied != 1 {
+		t.Fatalf("applied %d migrations: %v", applied, err)
+	}
+	var values string
+	if err := db.QueryRow(`SELECT
+		(SELECT group_concat(created_at || '/' || updated_at) FROM agent_sessions) || ':' ||
+		(SELECT group_concat(created_at || '/' || coalesce(finished_at, 'NULL')) FROM agent_turns) || ':' ||
+		(SELECT created_at || '/' || resolved_at || '/' || json_extract(result_json, '$.until') FROM agent_pending_changes)`).Scan(&values); err != nil {
+		t.Fatal(err)
+	}
+	if want := "1797382800/1797382800,1797382800/1797382801:1797382800/1797382801,1797382802/NULL:1797382800/1797382802/1797382800123"; values != want {
+		t.Fatalf("timestamp migration = %s, want %s", values, want)
+	}
+}

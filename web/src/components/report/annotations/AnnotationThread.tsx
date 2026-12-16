@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react'
+import { Link } from 'react-router'
 import { ContentWithReferences } from '@/components/ContentWithReferences'
 import { formatSystemDateTime } from '@/lib/time-format'
 import styles from './annotations.module.css'
@@ -40,6 +41,9 @@ function Attribution({ author, createdAt }: { author: AnnotationAuthor; createdA
   return (
     <div className={styles.attribution}>
       <span>{author.name ? `${author.name} · ${kind}` : kind}</span>
+      {author.kind === 'system-agent' && author.sessionId && author.turnId && (
+        <Link to={`/agent/${author.sessionId}`}>Session #{author.sessionId} · Turn #{author.turnId}</Link>
+      )}
       <time dateTime={createdAt}>{formatSystemDateTime(new Date(createdAt))}</time>
     </div>
   )

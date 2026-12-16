@@ -1,3 +1,5 @@
+import { AnnotationImpactSummary } from '@/components/report/annotations/AnnotationImpactSummary'
+import type { AnnotationImpact } from '@/components/report/annotations/impact'
 import { apiFetch, traceSuffix } from '@/lib/api-client'
 
 import { memo, useCallback, useEffect, useState } from 'react'
@@ -424,7 +426,7 @@ export function GenerationWorkspace({
   templates: TemplateOption[]
   styles: StyleOption[]
   editable: boolean
-  onAccepted: (variant: ReportVariant) => void
+  onAccepted: (variant: ReportVariant, impact?: AnnotationImpact) => void
 }) {
   const [sessions, setSessions] = useState<SessionSummary[]>([])
   const [activeSessionId, setActiveSessionId] = useState<number | null>(null)
@@ -439,6 +441,15 @@ export function GenerationWorkspace({
   const [liveUser, setLiveUser] = useState('')
   const [liveProposal, setLiveProposal] = useState<ReviewableProposal | null>(null)
   const [accepting, setAccepting] = useState(false)
+  const [refreshedVariant, setRefreshedVariant] = useState<ReportVariant>()
+  const [reviewError, setReviewError] = useState('')
+  const [savedImpact, setSavedImpact] = useState<AnnotationImpact>()
+  const reviewVariant = refreshedVariant ?? reportVariant
+  const originalProposal = liveProposal ?? detail?.proposals.at(-1) ?? null
+  const proposal = originalProposal?.status === 'pending'
+    ? { ...originalProposal, baselineContent: reviewVariant.finalContent ?? '' }
+    : originalProposal
+  const approvalReady = proposal?.sourceRevision === reviewVariant.sourceRevision
 
   const {
     liveText,
@@ -615,16 +626,39 @@ export function GenerationWorkspace({
     if (!response.ok) toast.error('Failed to stop generation' + traceSuffix(response))
   }
 
+  async function refreshProposalReview() {
+    const response = await apiFetch(`/api/reports/${reportId}`)
+    const data = await response.json()
+    if (!response.ok) throw new Error((data.error || 'Failed to reload the latest final') + traceSuffix(response))
+    const latest = (data.variants as ReportVariant[]).find((item) => item.variant === variant)
+    if (!latest) throw new Error('The selected report audience could not be loaded.')
+    setRefreshedVariant(latest)
+    setReviewError(latest.sourceRevision === proposal?.sourceRevision
+      ? 'The final version changed. Review the updated comparison before accepting again.'
+      : 'The source draft changed. Start a new session from the latest draft.')
+  }
+
   async function acceptProposal(proposal: ReviewableProposal) {
-    if (!activeSessionId) return
-    if (reportVariant.finalContent && !confirm('Accepting will replace the current final version. Continue?')) return
+    if (!activeSessionId || !approvalReady) return
+    if (reviewVariant.finalContent && !confirm('Accepting will replace the current final version. Continue?')) return
     setAccepting(true)
+    setReviewError('')
     try {
-      const response = await apiFetch(`/api/reports/${reportId}/generation-sessions/${activeSessionId}/proposals/${proposal.id}/accept`, { method: 'POST' })
+      const response = await apiFetch(`/api/reports/${reportId}/generation-sessions/${activeSessionId}/proposals/${proposal.id}/accept`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ expectedFinalRevision: reviewVariant.finalRevision }),
+      })
       const data = await response.json()
+      if (response.status === 409 && (data.code === 'FINAL_REVISION_CONFLICT' || data.code === 'SOURCE_REVISION_CONFLICT')) {
+        await refreshProposalReview()
+        return
+      }
       if (!response.ok) throw new Error((data.error || 'Failed to save proposed final version') + traceSuffix(response))
-      onAccepted(data.variant)
-      setLiveProposal(null) // Clear live proposal so we show the updated proposal from detail
+      onAccepted(data.variant, data.annotationImpact)
+      setRefreshedVariant(undefined)
+      setSavedImpact(data.annotationImpact)
+      setLiveProposal(null)
       await Promise.all([loadDetail(activeSessionId), loadSessions(activeSessionId)])
       toast.success('Final version saved')
     } catch (error) {
@@ -657,7 +691,6 @@ export function GenerationWorkspace({
     await Promise.all([loadDetail(activeSessionId), loadSessions(activeSessionId)])
   }
 
-  const proposal = liveProposal ?? detail?.proposals.at(-1) ?? null
   const lastTurn = detail?.turns.at(-1)
   const lastUserMessage = lastTurn ? detail?.messages.find((part) => part.turnId === lastTurn.id && part.role === 'user' && part.partType === 'text')?.content : null
   const noProposalAfterLastTurn = Boolean(lastTurn?.status === 'completed' && !detail?.proposals.some((item) => item.turnId === lastTurn.id))
@@ -909,9 +942,11 @@ export function GenerationWorkspace({
             label="Read-only proposal review"
             className={proposal ? styles.proposalSticky : undefined}
           >
+            {reviewError && <p role="alert">{reviewError}</p>}
+            {proposal?.status === 'accepted' && savedImpact && <AnnotationImpactSummary title="Saved annotation impact" impact={savedImpact} />}
             <ProposalReviewPanel
               proposal={proposal}
-              editable={editable && detail.sourceIsCurrent}
+              editable={editable && detail.sourceIsCurrent && approvalReady}
               accepting={accepting}
               onAccept={() => proposal && void acceptProposal(proposal)}
             />

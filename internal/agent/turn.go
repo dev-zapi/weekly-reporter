@@ -79,7 +79,7 @@ func (s *Service) RunTurn(prepared PreparedTurn, emit func(StreamEvent) error) {
 	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(prepared.ctx), 5*time.Second)
 	defer cancel()
 	steps, _ := json.Marshal(turn.Steps)
-	finishedAt := s.now().UnixMilli()
+	finishedAt := s.now().Unix()
 	err = s.queries.FinishAgentTurn(finishCtx, db.FinishAgentTurnParams{
 		ID: turn.ID, Status: status, StepsJson: string(steps), ErrorMessage: message, FinishedAt: &finishedAt,
 	})
@@ -289,7 +289,7 @@ func (s *Service) runModel(prepared PreparedTurn, turn *Turn, emit func(StreamEv
 			if turn.Skill != nil && turn.Skill.ID == weeklyReportWriting {
 				activeWritingSystem = withSkill(activeWritingSystem, turn.Skill)
 			}
-			messages, writingSize, err := s.writingContext(ctx, prepared.sessionID, turn, *writing, len(activeWritingSystem), budget)
+			messages, writingSize, err := s.writingContext(ctx, prepared.sessionID, turn, *writing, continuation, len(activeWritingSystem), budget)
 			if errors.Is(err, errContextLimit) {
 				return ptr("The selected writing materials exceed the model context limit."), nil
 			}
@@ -297,7 +297,7 @@ func (s *Service) runModel(prepared PreparedTurn, turn *Turn, emit func(StreamEv
 				return nil, err
 			}
 			size = writingSize
-			model = s.provider(prepared.model, writingTools, aiclient.WithReplayOutputItems(true))
+			model = s.provider(prepared.model, writingTools(), aiclient.WithReplayOutputItems(true))
 			request.System = activeWritingSystem
 			request.Messages = messages
 			request.FunctionOutputs = nil

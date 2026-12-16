@@ -26,9 +26,10 @@ type SaveFinalInput struct {
 	AIStyleKey             *string
 	UpdatedAt              int64
 
-	// Agent adoption binds the final to the exact variant and a new source.
+	// Adoption binds the final to the exact variant and proposal source.
 	AdoptedVariantID int64
 	AgentProposalID  *int64
+	LegacyProposalID *int64
 }
 
 type SavedFinal struct {
@@ -143,11 +144,12 @@ func SaveFinalInTx(ctx context.Context, tx *db.Queries, input SaveFinalInput) (S
 	}
 
 	params := db.WriteReportVariantFinalParams{
-		ID:              existing.ID,
-		FinalContent:    &input.Content,
-		AiStyle:         input.AIStyleKey,
-		AgentProposalID: input.AgentProposalID,
-		UpdatedAt:       input.UpdatedAt,
+		ID:                 existing.ID,
+		FinalContent:       &input.Content,
+		AiStyle:            input.AIStyleKey,
+		AgentProposalID:    input.AgentProposalID,
+		AcceptedProposalID: input.LegacyProposalID,
+		UpdatedAt:          input.UpdatedAt,
 	}
 	if input.Template != nil {
 		params.TemplateID = &input.Template.ID
@@ -165,7 +167,7 @@ func SaveFinalInTx(ctx context.Context, tx *db.Queries, input SaveFinalInput) (S
 			return SavedFinal{}, err
 		}
 	}
-	if input.AgentProposalID == nil {
+	if input.AgentProposalID == nil && input.LegacyProposalID == nil {
 		if err := recordDirectEdit(ctx, tx, input, existing, finalRevision); err != nil {
 			return SavedFinal{}, err
 		}

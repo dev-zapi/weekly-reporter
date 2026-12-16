@@ -89,7 +89,7 @@ func pendingChangeFromRow(row db.AgentPendingChange) PendingChange {
 	return PendingChange{
 		ID: row.ID, Operation: row.Operation, Reason: row.Reason, Source: json.RawMessage(row.SourceJson),
 		Target: row.Target, Version: row.Version, Diff: json.RawMessage(row.DiffJson), Status: row.Status,
-		Result: result, CreatedAt: row.CreatedAt, ResolvedAt: row.ResolvedAt,
+		Result: result, CreatedAt: agentWireTimestamp(row.CreatedAt), ResolvedAt: agentWireOptionalTimestamp(row.ResolvedAt),
 	}
 }
 
@@ -110,7 +110,7 @@ func (s *Service) proposeChange(
 		record.Error = "A write reason of 1–2000 bytes is required."
 		return nil
 	}
-	spec, ok := pendingOperations[operation]
+	spec, ok := pendingOperationFor(operation)
 	if !ok {
 		return fmt.Errorf("unknown pending change operation %q", operation)
 	}
@@ -170,7 +170,7 @@ func (s *Service) proposeChange(
 		row, err = tx.CreateAgentPendingChange(ctx, db.CreateAgentPendingChangeParams{
 			TurnID: turn.ID, Operation: operation, ParamsJson: string(raw), Reason: reason,
 			SourceJson: string(source), Target: preview.Target, Version: version, BeforeJson: string(before),
-			DiffJson: string(diff), CreatedAt: s.now().UnixMilli(),
+			DiffJson: string(diff), CreatedAt: s.now().Unix(),
 		})
 		if err != nil {
 			return err
@@ -240,21 +240,13 @@ func (s *Service) PendingChange(ctx context.Context, sessionID, id int64) (Pendi
 }
 
 func (s *Service) ConfirmPendingChanges(ctx context.Context, sessionID int64, selection []PendingSelection) ([]PendingChange, error) {
-	if len(selection) == 0 || len(selection) > maxPendingChanges {
-		return nil, ErrInvalidPendingSelection
-	}
-	selection = slices.Clone(selection)
-	slices.SortFunc(selection, func(a, b PendingSelection) int {
-		return cmp.Compare(a.ID, b.ID)
-	})
-	for i, item := range selection {
-		if item.ID < 1 || item.ExpectedVersion == "" || (i > 0 && selection[i-1].ID == item.ID) {
-			return nil, ErrInvalidPendingSelection
-		}
+	selection, err := orderPendingSelection(selection, true)
+	if err != nil {
+		return nil, err
 	}
 
 	receipts := make([]PendingChange, 0, len(selection))
-	err := s.queries.InImmediateTx(ctx, func(tx *db.Queries) error {
+	err = s.queries.InImmediateTx(ctx, func(tx *db.Queries) error {
 		rows := make([]db.AgentPendingChange, 0, len(selection))
 		for _, item := range selection {
 			row, err := tx.GetSessionAgentPendingChange(ctx, db.GetSessionAgentPendingChangeParams{ID: item.ID, SessionID: sessionID})
@@ -284,7 +276,7 @@ func (s *Service) ConfirmPendingChanges(ctx context.Context, sessionID int64, se
 				writable = true
 			}
 
-			spec, ok := pendingOperations[row.Operation]
+			spec, ok := pendingOperationFor(row.Operation)
 			if !ok || spec.apply == nil {
 				return ErrPendingConflict
 			}
@@ -313,7 +305,7 @@ func (s *Service) ConfirmPendingChanges(ctx context.Context, sessionID int64, se
 				return err
 			}
 			row, err = tx.ResolveAgentPendingChange(ctx, db.ResolveAgentPendingChangeParams{
-				ID: row.ID, Status: "confirmed", ResultJson: ptr(string(raw)), ResolvedAt: ptr(now.UnixMilli()),
+				ID: row.ID, Status: "confirmed", ResultJson: ptr(string(raw)), ResolvedAt: ptr(now.Unix()),
 			})
 			if err != nil {
 				return err
@@ -328,31 +320,73 @@ func (s *Service) ConfirmPendingChanges(ctx context.Context, sessionID int64, se
 	return receipts, nil
 }
 
-func (s *Service) DiscardPendingChange(ctx context.Context, sessionID, id int64) (PendingChange, error) {
-	var change PendingChange
-	err := s.queries.InImmediateTx(ctx, func(tx *db.Queries) error {
-		row, err := tx.GetSessionAgentPendingChange(ctx, db.GetSessionAgentPendingChangeParams{ID: id, SessionID: sessionID})
-		if err != nil {
-			return err
+func orderPendingSelection(selection []PendingSelection, checkVersion bool) ([]PendingSelection, error) {
+	if len(selection) == 0 || len(selection) > maxPendingChanges {
+		return nil, ErrInvalidPendingSelection
+	}
+	selection = slices.Clone(selection)
+	slices.SortFunc(selection, func(a, b PendingSelection) int {
+		return cmp.Compare(a.ID, b.ID)
+	})
+	for i, item := range selection {
+		if item.ID < 1 || (checkVersion && item.ExpectedVersion == "") || (i > 0 && selection[i-1].ID == item.ID) {
+			return nil, ErrInvalidPendingSelection
 		}
-		switch row.Status {
-		case "confirmed":
-			return ErrPendingConflict
-		case "pending":
-			if err := checkPendingSessionWritable(ctx, tx, sessionID); err != nil {
-				return err
-			}
-			row, err = tx.ResolveAgentPendingChange(ctx, db.ResolveAgentPendingChangeParams{
-				ID: id, Status: "discarded", ResolvedAt: ptr(s.now().UnixMilli()),
-			})
+	}
+
+	return selection, nil
+}
+
+func (s *Service) DiscardPendingChange(ctx context.Context, sessionID, id int64) (PendingChange, error) {
+	receipts, err := s.discardPendingChanges(ctx, sessionID, []PendingSelection{{ID: id}}, false)
+	if err != nil {
+		return PendingChange{}, err
+	}
+	return receipts[0], nil
+}
+
+func (s *Service) DiscardPendingChanges(ctx context.Context, sessionID int64, selection []PendingSelection) ([]PendingChange, error) {
+	return s.discardPendingChanges(ctx, sessionID, selection, true)
+}
+
+func (s *Service) discardPendingChanges(ctx context.Context, sessionID int64, selection []PendingSelection, checkVersion bool) ([]PendingChange, error) {
+	selection, err := orderPendingSelection(selection, checkVersion)
+	if err != nil {
+		return nil, err
+	}
+	receipts := make([]PendingChange, 0, len(selection))
+	err = s.queries.InImmediateTx(ctx, func(tx *db.Queries) error {
+		var writable bool
+		for _, item := range slices.Backward(selection) {
+			row, err := tx.GetSessionAgentPendingChange(ctx, db.GetSessionAgentPendingChangeParams{ID: item.ID, SessionID: sessionID})
 			if err != nil {
 				return err
 			}
+			if row.Status == "confirmed" || (checkVersion && row.Version != item.ExpectedVersion) {
+				return ErrPendingConflict
+			}
+			if row.Status == "pending" {
+				if !writable {
+					if err := checkPendingSessionWritable(ctx, tx, sessionID); err != nil {
+						return err
+					}
+					writable = true
+				}
+				row, err = tx.ResolveAgentPendingChange(ctx, db.ResolveAgentPendingChangeParams{
+					ID: row.ID, Status: "discarded", ResolvedAt: ptr(s.now().Unix()),
+				})
+				if err != nil {
+					return err
+				}
+			}
+			receipts = append(receipts, pendingChangeFromRow(row))
 		}
-		change = pendingChangeFromRow(row)
 		return nil
 	})
-	return change, err
+	if err != nil {
+		return nil, err
+	}
+	return receipts, nil
 }
 
 func checkPendingSessionWritable(ctx context.Context, tx *db.Queries, sessionID int64) error {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -211,5 +212,73 @@ func TestAgentAnnotationReplyReusesAppendReceiptAndQuota(t *testing.T) {
 	thread = agentRequest(t, router, http.MethodGet, ledger+"/A1", "", http.StatusOK)
 	if strings.Contains(thread.Body.String(), "Fifth") {
 		t.Fatalf("undo retained the most recent reply: %s", thread.Body)
+	}
+}
+
+func TestAgentContinuesInterruptedWritingWithScopedAnnotationReceipt(t *testing.T) {
+	var reportID, annotationID int64
+	var step int
+	const requestedEdit = "Check the leadership release wording"
+	const otherAudience = "PERSONAL ANNOTATION CONTENT"
+	router := appendTestRouter(t, func(_ context.Context, request aiclient.StepRequest, _ func(aiclient.Event) error) (*aiclient.StepResult, error) {
+		step++
+		annotation := func(audience string) aiclient.StepToolCall {
+			return annotationCall("annotations", "get", fmt.Sprintf(`{"reportId":%d,"audience":%q,"number":"A1"}`, reportID, audience))
+		}
+		switch step {
+		case 1, 4:
+			return &aiclient.StepResult{ToolCalls: []aiclient.StepToolCall{writingInputsCall(reportID, "leadership")}}, nil
+		case 2:
+			return &aiclient.StepResult{ToolCalls: []aiclient.StepToolCall{annotation("leadership")}}, nil
+		case 3:
+			return nil, fmt.Errorf("connection closed after reading the annotation")
+		case 5:
+			raw, _ := json.Marshal(request.Messages)
+			if !strings.Contains(string(raw), requestedEdit) || strings.Contains(string(raw), otherAudience) {
+				t.Errorf("continued writing context missing scoped annotation: %s", raw)
+			}
+			return &aiclient.StepResult{ToolCalls: []aiclient.StepToolCall{{
+				ID: "propose", Name: "propose_final_report",
+				Input: fmt.Sprintf(`{"reportId":%d,"audience":"leadership","receiptId":1,"content":"Revised release","summary":[],"annotationHandling":[{"annotationId":%d,"expectedRevision":1,"action":"resolve"}]}`, reportID, annotationID),
+			}}}, nil
+		case 7:
+			return &aiclient.StepResult{ToolCalls: []aiclient.StepToolCall{writingInputsCall(reportID, "personal")}}, nil
+		case 8:
+			raw, _ := json.Marshal(request.Messages)
+			if strings.Contains(string(raw), requestedEdit) {
+				t.Errorf("continued writing leaked the earlier audience's annotation: %s", raw)
+			}
+			return &aiclient.StepResult{ToolCalls: []aiclient.StepToolCall{annotation("personal")}}, nil
+		default:
+			return &aiclient.StepResult{}, nil
+		}
+	})
+	reportID = createProposalReport(t, router)
+	report := fmt.Sprintf("/api/reports/%d", reportID)
+	for _, audience := range []string{"leadership", "personal"} {
+		agentRequest(t, router, http.MethodPut, report+"/final", fmt.Sprintf(`{"variant":%q,"content":"Original final"}`, audience), http.StatusOK)
+		body := requestedEdit
+		if audience == "personal" {
+			body = otherAudience
+		}
+		res := agentRequest(t, router, http.MethodPost, report+"/variants/"+audience+"/annotations", fmt.Sprintf(`{"body":%q,"anchor":{"blockIndex":0}}`, body), http.StatusCreated)
+		if audience == "leadership" {
+			annotationID = responseID(t, res)
+		}
+	}
+	path := createAgentSession(t, router)
+	first := agentSubmission("Use Weekly report writing for the leadership final and address annotation A1.", 0, "write")
+	agentRequest(t, router, http.MethodPost, path+"/turns", first, http.StatusOK)
+	resume := func(message string, version int, id string) *httptest.ResponseRecorder {
+		submission := strings.TrimSuffix(agentSubmission(message, version, id), "}") + `,"resumeTurnId":1}`
+		return agentRequest(t, router, http.MethodPost, path+"/turns", submission, http.StatusOK)
+	}
+	continued := resume("Continue writing.", 1, "continue-writing")
+	if !strings.Contains(continued.Body.String(), `"proposal":`) {
+		t.Errorf("continued proposal did not use the saved annotation permission: %s", continued.Body)
+	}
+	switched := resume("Continue writing the personal final.", 2, "switch-audience")
+	if !strings.Contains(switched.Body.String(), "ANNOTATION_REQUEST_REQUIRED") || strings.Contains(switched.Body.String(), otherAudience) {
+		t.Errorf("switching audiences inherited annotation access: %s", switched.Body)
 	}
 }

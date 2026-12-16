@@ -23,7 +23,7 @@ var templatesTool = aiclient.Tool{
 	Parameters: json.RawMessage(`{
 		"type":"object","required":["operation","params"],"additionalProperties":false,
 		"properties":{
-			"operation":{"type":"string","enum":["list","get","create","clone","update","delete"]},
+
 			"reason":{"type":"string","description":"Required for create, clone, update and delete."},
 			"params":{"type":"object","additionalProperties":false,"properties":{
 				"id":{"type":["integer","string"],"description":"Template ID for get, update and delete. User IDs are positive numbers. Official IDs start with official-."},
