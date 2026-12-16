@@ -244,8 +244,10 @@ func (s *Service) ConfirmPendingChanges(ctx context.Context, sessionID int64, se
 		return nil, ErrInvalidPendingSelection
 	}
 	selection = slices.Clone(selection)
+	// The review lists newest changes first. Recheck each prerequisite
+	// after applying any earlier changes in that same order.
 	slices.SortFunc(selection, func(a, b PendingSelection) int {
-		return cmp.Compare(a.ID, b.ID)
+		return cmp.Compare(b.ID, a.ID)
 	})
 	for i, item := range selection {
 		if item.ID < 1 || item.ExpectedVersion == "" || (i > 0 && selection[i-1].ID == item.ID) {

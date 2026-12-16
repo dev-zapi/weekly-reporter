@@ -39,6 +39,9 @@ func TestApprovedSyncCollectsRemoteCommitsWithoutChangingTheNewCheckout(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
+	if checkout := strings.TrimSpace(local.git("branch", "--show-current")); checkout != "unrelated" {
+		t.Fatalf("scoped sync changed the checkout to %q", checkout)
+	}
 	if current := strings.TrimSpace(local.git("rev-parse", "HEAD")); current != initial {
 		t.Fatalf("unapproved checkout advanced from %s to %s", initial, current)
 	}
