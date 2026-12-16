@@ -22,10 +22,10 @@ const (
 var errContextLimit = errors.New("Agent transcript exceeds input budget")
 
 func modelInputBudget(outputTokens int) int {
-	// For models with an unknown tokenizer, budget one token per UTF-8 byte
-	// and reserve space for the output, registered schema, and framing.
+	// Tool schemas use repeated ASCII JSON keys. Estimate their tokens separately
+	// from transcript data, which is budgeted at one token per UTF-8 byte.
 	tools, _ := json.Marshal(agentTools)
-	return conservativeContextWindow - outputTokens - contextSafetyMargin - len(tools)
+	return conservativeContextWindow - outputTokens - contextSafetyMargin - (len(tools)+2)/3
 }
 
 func (s *Service) transcript(ctx context.Context, sessionID, sequence int64, systemBytes int, message string, budget int) ([]aiclient.TranscriptMessage, int, *ChangeEvidence, error) {
@@ -54,7 +54,8 @@ func (s *Service) transcript(ctx context.Context, sessionID, sequence int64, sys
 				batch, batchSize = turn.transcript()
 				compacting = len(batches) > 0 && size+batchSize > budget/2
 			}
-			if compacting {
+			if compacting || size+batchSize > budget {
+				compacting = true
 				batch, batchSize = turn.compactTranscript()
 			}
 			if size+batchSize > budget {
@@ -78,11 +79,15 @@ func (turn Turn) transcript() ([]aiclient.TranscriptMessage, int) {
 	history := []aiclient.TranscriptMessage{{Role: "user", Text: turn.Message}}
 	size := len(turn.Message) + messageOverhead
 	for i, step := range turn.Steps {
-		if step.Text == "" && len(step.Tools) == 0 {
+		text := step.Text
+		if step.SyncReceipt != nil {
+			text = step.SyncReceipt.transcriptSummary()
+		}
+		if text == "" && len(step.Tools) == 0 {
 			continue
 		}
-		message := aiclient.TranscriptMessage{Role: "assistant", Text: step.Text}
-		size += len(step.Text) + messageOverhead
+		message := aiclient.TranscriptMessage{Role: "assistant", Text: text}
+		size += len(text) + messageOverhead
 		for j, record := range step.Tools {
 			id := fmt.Sprintf("agent_%d_%d_%d", turn.ID, i, j)
 			input := strings.TrimSpace(record.Input)
@@ -114,6 +119,10 @@ func (turn Turn) compactTranscript() ([]aiclient.TranscriptMessage, int) {
 	}
 	archive.Steps = slices.Clone(turn.Steps)
 	for i, step := range archive.Steps {
+		if step.SyncReceipt != nil {
+			archive.Steps[i].Text = step.SyncReceipt.transcriptSummary()
+			archive.Steps[i].SyncReceipt = nil
+		}
 		archive.Steps[i].Tools = slices.Clone(step.Tools)
 		for j, record := range step.Tools {
 			if record.Receipt == nil {

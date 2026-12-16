@@ -21,6 +21,7 @@ var agentTools = []aiclient.Tool{
 	eventTool,
 	plansTool,
 	planCommentsTool,
+	collectSourcesTool,
 	{
 		Name:        "tags",
 		Description: "List timeline tags and their event counts. Propose a global tag rename or removal for browser review.",
@@ -78,6 +79,8 @@ func (s *Service) runTool(
 
 	operation := record.Name + "." + input.Operation
 	switch operation {
+	case syncOperation:
+		return s.proposeSync(ctx, prepared, turn, record, input, evidence, save)
 	case "templates.create", "templates.clone", "templates.update", "templates.delete",
 		"ai_styles.create", "ai_styles.update", "ai_styles.delete", "ai_styles.set_default":
 		var params materialArgs
@@ -96,7 +99,9 @@ func (s *Service) runTool(
 		}
 		return s.proposeChange(ctx, prepared.sessionID, turn, record, operation, params, input.Reason,
 			evidence, save)
-	case "templates.list", "templates.get", "ai_styles.list", "ai_styles.get", "events.list", "events.get", "events.heatmap", "events.references", "tags.list", "pending_changes.list", "pending_changes.get":
+	case "events.list", "events.get", "events.heatmap", "events.references", "tags.list",
+		"collect_sources.list", "collect_sources.get", "templates.list", "templates.get", "ai_styles.list", "ai_styles.get",
+		"pending_changes.list", "pending_changes.get":
 		if input.Reason != "" {
 			record.Error = operation + " accepts only operation and params"
 			return nil

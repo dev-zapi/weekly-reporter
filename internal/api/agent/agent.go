@@ -141,17 +141,21 @@ func (h handlers) submit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	h.service.RunTurn(prepared, turnStream(w))
+}
+
+func turnStream(w http.ResponseWriter) func(systemagent.StreamEvent) error {
 	w.Header().Set("Content-Type", "application/x-ndjson")
 	w.Header().Set("X-Accel-Buffering", "no")
 	stream := json.NewEncoder(w)
 	stream.SetEscapeHTML(false)
 	controller := http.NewResponseController(w)
-	h.service.RunTurn(prepared, func(event systemagent.StreamEvent) error {
+	return func(event systemagent.StreamEvent) error {
 		if err := stream.Encode(event); err != nil {
 			return err
 		}
 		return controller.Flush()
-	})
+	}
 }
 
 func (h handlers) turn(w http.ResponseWriter, r *http.Request) {

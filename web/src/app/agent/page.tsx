@@ -13,9 +13,10 @@ import { formatSystemDateTime } from '@/lib/time-format'
 import { loadModelPreferences, modelPreferencesChanged, reasoningEffortLabels, type ModelPreferences, type ReasoningEffort } from '@/lib/model-parameters'
 import {
   readTurnStream, sessionJSON, SessionRequestError, sessionResponse,
-  type History, type ReadReceipt, type Session, type SessionEdit, type SessionPage, type StreamEvent, type Submission, type Turn, type TurnModelParameters, type WriteReceipt,
+  type History, type PendingChange, type ReadReceipt, type Session, type SessionEdit, type SessionPage, type StreamEvent, type Submission, type SyncReceipt, type Turn, type TurnModelParameters, type WriteReceipt,
 } from './api'
 import { PendingChanges } from './pending-changes'
+import { SyncReceiptDetails } from './sync-receipt'
 import styles from './workspace.module.css'
 
 type SessionFilter = 'active' | 'archived'
@@ -148,6 +149,7 @@ type LiveTurn = {
   receipts: ReadReceipt[]
   writeReceipts: WriteReceipt[]
   pendingChanges: number
+  syncReceipt?: SyncReceipt
   activity: string
 }
 
@@ -350,6 +352,41 @@ function Conversation({ path, onSession, onDelete }: {
     }
   }
 
+  async function confirmSync(change: PendingChange, retryTurnId?: number) {
+    if (!history || history.session.archived || running || managing || submitting.current) return
+    submitting.current = true
+    const request = new AbortController()
+    controller.current = request
+    setError('')
+    setLive({
+      message: retryTurnId ? 'Retry collection sync' : 'Sync approved collection sources',
+      texts: [], receipts: [], writeReceipts: [], pendingChanges: 0, activity: 'Starting collection sync',
+    })
+    try {
+      const response = await sessionResponse(`${path}/pending-changes/confirm`, {
+        signal: request.signal,
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ changes: [{ id: change.id, expectedVersion: change.version }], retryTurnId }),
+      })
+      if (response.headers.get('content-type')?.startsWith('application/x-ndjson')) {
+        await readTurnStream(response, (event) => setLive((turn) => turn && updateLiveTurn(turn, event)))
+      }
+    } catch (cause) {
+      if (!request.signal.aborted) setError(errorMessage(cause))
+    } finally {
+      if (!request.signal.aborted) {
+        try {
+          await loadHistory(request.signal)
+        } catch (cause) {
+          if (!request.signal.aborted) setError(errorMessage(cause))
+        }
+        setLive(null)
+      }
+      submitting.current = false
+    }
+  }
+
   async function stop() {
     if (!activeTurnId || stopping) return
     setStopping(true)
@@ -443,7 +480,9 @@ function Conversation({ path, onSession, onDelete }: {
             <article key={turn.id} className={styles.turn}>
               <Message speaker="You" text={turn.message} />
               <TurnModel model={turn.model} protocol={turn.protocol} parameters={turn.modelParameters} />
-              {turn.steps.map((step, index) => step.text && <Message key={index} speaker="Agent" text={step.text} />)}
+              {turn.steps.map((step, index) => step.syncReceipt
+                ? <SyncReceiptDetails key={index} value={step.syncReceipt} interrupted={turn.status === 'aborted'} />
+                : step.text && <Message key={index} speaker="Agent" text={step.text} />)}
               {turn.status === 'aborted' && !turn.error && <p className={styles.status}>Turn stopped.</p>}
               {turn.error && <p className={styles.status}>{turn.error}</p>}
             </article>
@@ -453,6 +492,7 @@ function Conversation({ path, onSession, onDelete }: {
               <Message speaker="You" text={live.message} />
               {live.model && <TurnModel model={live.model} protocol={live.protocol} parameters={live.modelParameters} />}
               {live.texts.map((text, index) => text && <Message key={index} speaker="Agent" text={text} />)}
+              {live.syncReceipt && <SyncReceiptDetails value={live.syncReceipt} />}
             </article>
           )}
         </div>
@@ -521,6 +561,7 @@ function Conversation({ path, onSession, onDelete }: {
             path={path}
             refreshKey={`${history.session.version}:${latest?.status}:${live?.pendingChanges ?? 0}`}
             disabled={running || history.session.archived}
+            onConfirmSync={confirmSync}
           />
         )}
         <h2>Read receipts</h2>
@@ -542,7 +583,8 @@ function Conversation({ path, onSession, onDelete }: {
 function updateLiveTurn(turn: LiveTurn, event: StreamEvent): LiveTurn {
   switch (event.type) {
     case 'start':
-      return { ...turn, id: event.turnId, model: event.model, protocol: event.protocol, modelParameters: event.modelParameters }
+      return { ...turn, id: event.turnId, model: event.model, protocol: event.protocol,
+        modelParameters: event.modelParameters, syncReceipt: event.syncReceipt }
     case 'working':
       return { ...turn, texts: [...turn.texts, ''], activity: event.label }
     case 'text-delta': {
@@ -560,7 +602,16 @@ function updateLiveTurn(turn: LiveTurn, event: StreamEvent): LiveTurn {
       }
       return event.receipt ? { ...turn, receipts: [...turn.receipts, event.receipt] } : turn
     }
+    case 'sync-progress': {
+      if (!turn.syncReceipt) return turn
+      const { sourceId, ...branch } = event.syncProgress
+      const sources = turn.syncReceipt.sources.map((source) => source.sourceId === sourceId
+        ? { ...source, branches: source.branches.map((previous) => previous.name === branch.name ? branch : previous) }
+        : source)
+      return { ...turn, syncReceipt: { ...turn.syncReceipt, sources } }
+    }
     case 'finish':
+      return { ...turn, activity: 'Saving the turn', syncReceipt: event.syncReceipt ?? turn.syncReceipt }
     case 'error':
       return { ...turn, activity: 'Saving the turn' }
     default:

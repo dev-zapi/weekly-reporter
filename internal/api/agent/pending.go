@@ -40,9 +40,29 @@ func (h handlers) confirmChanges(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var request struct {
-		Changes []systemagent.PendingSelection `json:"changes"`
+		Changes     []systemagent.PendingSelection `json:"changes"`
+		RetryTurnID int64                          `json:"retryTurnId,omitempty"`
 	}
 	if !decodeRequest(w, r, 8000, &request) {
+		writePendingJSON(w, nil, systemagent.ErrInvalidPendingSelection)
+		return
+	}
+	if len(request.Changes) == 1 && request.Changes[0].ID > 0 && request.Changes[0].ExpectedVersion != "" && request.RetryTurnID >= 0 {
+		prepared, sync, err := h.service.PrepareSyncConfirmation(r.Context(), sessionID, request.Changes[0], request.RetryTurnID)
+		if err != nil {
+			writePendingJSON(w, nil, err)
+			return
+		}
+		if sync {
+			if prepared.Replay {
+				respond.JSON(w, http.StatusOK, prepared.Turn)
+			} else {
+				h.service.RunSync(prepared, turnStream(w))
+			}
+			return
+		}
+	}
+	if request.RetryTurnID != 0 {
 		writePendingJSON(w, nil, systemagent.ErrInvalidPendingSelection)
 		return
 	}
@@ -67,6 +87,8 @@ func writePendingJSON(w http.ResponseWriter, data any, err error) {
 	switch {
 	case errors.Is(err, systemagent.ErrInvalidPendingSelection), errors.Is(err, systemagent.ErrInvalidPendingFilter):
 		respond.Error(w, http.StatusBadRequest, err.Error(), "INVALID_PENDING_CHANGES")
+	case errors.Is(err, systemagent.ErrSeparateSyncConfirmation):
+		respond.Error(w, http.StatusConflict, err.Error(), "AGENT_SYNC_CONFIRMATION_REQUIRED")
 	case errors.Is(err, systemagent.ErrPendingConflict):
 		respond.Error(w, http.StatusConflict, err.Error(), "AGENT_PENDING_CONFLICT")
 	default:

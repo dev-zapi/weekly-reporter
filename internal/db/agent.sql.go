@@ -350,7 +350,9 @@ func (q *Queries) ListAgentTurns(ctx context.Context, arg ListAgentTurnsParams) 
 
 const recoverAgentTurns = `-- name: RecoverAgentTurns :exec
 UPDATE agent_turns
-SET status = 'aborted', error_message = 'The server restarted before this turn finished.', finished_at = ?
+SET status = 'aborted', error_message = 'The server restarted before this turn finished.', finished_at = ?,
+    steps_json = CASE WHEN json_valid(steps_json) AND json_extract(steps_json, '$[0].syncReceipt.status') = 'running'
+                      THEN json_set(steps_json, '$[0].syncReceipt.status', 'stopped') ELSE steps_json END
 WHERE status = 'running'
 `
 

@@ -37,6 +37,9 @@ func (s *Service) readTool(ctx context.Context, prepared PreparedTurn, operation
 		result, err = s.readEventReferences(ctx, raw)
 	case "tags.list":
 		result, err = s.readTags(ctx, raw)
+	case "collect_sources.list", "collect_sources.get":
+		source = "Collection sources"
+		result, err = s.readCollectSources(ctx, operation, raw)
 	case "templates.list":
 		source = "Weekly report templates"
 		result, err = readTemplateTool(ctx, s.queries, "list", raw)

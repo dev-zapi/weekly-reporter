@@ -17,6 +17,7 @@ import (
 var errPendingTarget = errors.New("change target is unavailable")
 
 var pendingOperations = map[string]pendingOperation{
+	syncOperation:           {preview: previewSync},
 	"events.create":         {preview: previewEventCreate, apply: applyEventCreate},
 	"events.update":         {preview: previewEventUpdate, apply: applyEventUpdate},
 	"events.delete":         {preview: previewEventDelete, apply: applyEventDelete},

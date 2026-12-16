@@ -264,6 +264,9 @@ func (s *Service) ConfirmPendingChanges(ctx context.Context, sessionID int64, se
 			if row.Version != item.ExpectedVersion || row.Status == "discarded" {
 				return ErrPendingConflict
 			}
+			if row.Operation == syncOperation {
+				return ErrSeparateSyncConfirmation
+			}
 			if row.Status == "confirmed" {
 				receipts = append(receipts, pendingChangeFromRow(row))
 				continue

@@ -98,8 +98,9 @@ type Turn struct {
 }
 
 type Step struct {
-	Text  string       `json:"text,omitempty"`
-	Tools []ToolRecord `json:"tools,omitempty"`
+	SyncReceipt *SyncReceipt `json:"syncReceipt,omitempty"`
+	Text        string       `json:"text,omitempty"`
+	Tools       []ToolRecord `json:"tools,omitempty"`
 }
 
 type ToolRecord struct {
