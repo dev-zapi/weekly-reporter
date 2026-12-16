@@ -123,7 +123,9 @@ test('uses the selected plan and report audience in one session and follows an e
 
     await dock.getByRole('button', { name: 'Close Agent Dock' }).click()
     await page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Reports' }).click()
-    await page.getByRole('link', { name: `Open full review for ${reportTitle}` }).click()
+    await page.getByRole('list', { name: 'Reports' }).getByRole('button', { name: new RegExp(reportTitle) }).click()
+    const reportPreview = page.getByRole('complementary', { name: 'Selected report preview' })
+    await reportPreview.getByRole('link', { name: 'Open full review' }).click()
     await page.getByRole('group', { name: 'Report audience' }).getByRole('button', { name: /Personal/ }).click()
     await page.getByRole('button', { name: 'Open Agent Dock' }).click()
     await expect(dock.getByRole('link', { name: 'Open Agent workspace' })).toHaveAttribute('href', sessionHref!)
