@@ -29,6 +29,7 @@ type StreamEvent struct {
 	PendingChange   *PendingChangeRef   `json:"pendingChange,omitempty"`
 	ErrorCode       string              `json:"errorCode,omitempty"`
 	Proposal        *ProposalRef        `json:"proposal,omitempty"`
+	Skill           *SkillUse           `json:"skill,omitempty"`
 }
 
 func (s *Service) RunTurn(prepared PreparedTurn, emit func(StreamEvent) error) {
@@ -55,7 +56,7 @@ func (s *Service) RunTurn(prepared PreparedTurn, emit func(StreamEvent) error) {
 	}
 	err := send(StreamEvent{
 		WireEvent:       engine.WireEvent{Type: "start", TurnID: &turn.ID, Protocol: &turn.Protocol, Model: &turn.Model},
-		ModelParameters: turn.ModelParameters,
+		ModelParameters: turn.ModelParameters, Skill: turn.Skill,
 	})
 	if err == nil {
 		message, err = s.runModel(prepared, turn, send)
@@ -99,12 +100,17 @@ func (s *Service) runModel(prepared PreparedTurn, turn *Turn, emit func(StreamEv
 	system := strings.Replace(prepared.system, "Never claim to have written or changed anything. ", "", 1) +
 		"\n" + taskInstructions + "\n" + manualEventInstructions + "\nUse collect_sources to inspect configured sources and propose a separately approved sync. Read pending_changes.get for the sync receipt before reporting its results.\nBrowser timezone: " + turn.TimeZone +
 		". Request time: " + prepared.requestTime.Format(time.RFC3339) +
-		". The work week is Sunday through Friday, with Saturday assigned to the next work week.\n" + enterWritingInstructions + "\n" + annotationInstructions
+		". The work week is Sunday through Friday, with Saturday assigned to the next work week.\n" + enterWritingInstructions + "\n" + annotationInstructions + "\n" + skillInstructions
 	if page := encodePageContext(turn.PageContext); page != nil {
 		system += "\nCurrent page hints (this turn only): " + *page
 	}
 	budget := modelInputBudget(maxOutputTokens)
-	history, size, evidence, err := s.transcript(ctx, prepared.sessionID, turn.Sequence, len(system), turn.Message, budget)
+	continuation, err := s.skillContinuation(ctx, prepared.sessionID, turn)
+	if err != nil {
+		return nil, err
+	}
+	currentSystem := withSkill(system, turn.Skill)
+	history, size, evidence, err := s.transcript(ctx, prepared.sessionID, turn.Sequence, len(currentSystem)+continuation.receiptSize(), turn.Message, budget)
 	if errors.Is(err, errContextLimit) {
 		return ptr(contextLimitMessage), nil
 	}
@@ -113,7 +119,7 @@ func (s *Service) runModel(prepared PreparedTurn, turn *Turn, emit func(StreamEv
 	}
 	model := s.provider(prepared.model, agentTools, aiclient.WithReplayOutputItems(true))
 	request := aiclient.StepRequest{
-		System: system, Messages: history, MaxOutputTokens: maxOutputTokens, OmitTemperature: true,
+		System: currentSystem, Messages: continuation.addReceipts(history), MaxOutputTokens: maxOutputTokens, OmitTemperature: true,
 	}
 	if parameters := turn.ModelParameters; parameters != nil {
 		request.ReasoningEffort = parameters.ReasoningEffort
@@ -129,7 +135,17 @@ func (s *Service) runModel(prepared PreparedTurn, turn *Turn, emit func(StreamEv
 			return err
 		}
 		lastSave = s.now()
-		return queries.SaveAgentTurnSteps(ctx, db.SaveAgentTurnStepsParams{ID: turn.ID, StepsJson: string(raw)})
+		params := db.SaveAgentTurnStepsParams{ID: turn.ID, StepsJson: string(raw)}
+		if turn.Skill != nil && turn.Skill != turn.skillSelection.Use {
+			selection := turn.skillSelection
+			selection.Use = turn.Skill
+			snapshot, err := json.Marshal(selection)
+			if err != nil {
+				return err
+			}
+			params.SkillContextJson = ptr(string(snapshot))
+		}
+		return queries.SaveAgentTurnSteps(ctx, params)
 	}
 
 	var writing *WritingMaterialReceipt
@@ -181,6 +197,7 @@ func (s *Service) runModel(prepared PreparedTurn, turn *Turn, emit func(StreamEv
 		size += len(step.Text) + messageOverhead
 		outputs := make([]aiclient.FunctionOutputItem, 0, len(result.ToolCalls))
 		var nextWriting *WritingMaterialReceipt
+		var loadedSkill bool
 		for _, call := range result.ToolCalls {
 			if err := ctx.Err(); err != nil {
 				return nil, err
@@ -188,12 +205,23 @@ func (s *Service) runModel(prepared PreparedTurn, turn *Turn, emit func(StreamEv
 			step.Tools = append(step.Tools, ToolRecord{ID: call.ID, Name: call.Name, Input: call.Input})
 			record := &step.Tools[len(step.Tools)-1]
 			switch {
+			case call.Name == skillsTool.Name && writing == nil:
+				if err := s.runSkillTool(ctx, prepared.sessionID, turn, record); err != nil {
+					return nil, err
+				}
+				if record.Skill != nil {
+					loadedSkill = true
+					continuation, err = s.skillContinuation(ctx, prepared.sessionID, turn)
+					if err != nil {
+						return nil, err
+					}
+				}
 			case call.Name == proposeFinalReport:
 				if proposalCalled {
 					record.Error, record.ErrorCode = errProposalLimit.Error(), "PROPOSAL_LIMIT"
 				} else {
 					proposalCalled = true
-					if err := s.proposeFinal(ctx, prepared, turn, record, writing, save); err != nil {
+					if err := s.proposeFinal(ctx, prepared, turn, record, writing, continuation, save); err != nil {
 						return nil, err
 					}
 				}
@@ -203,16 +231,30 @@ func (s *Service) runModel(prepared PreparedTurn, turn *Turn, emit func(StreamEv
 				if nextWriting != nil {
 					target = nextWriting
 				}
-				if err := s.runAnnotationTool(ctx, prepared, turn, record, target, &annotationReads, evidence, save); err != nil {
-					return nil, err
-				}
-			case writing != nil:
-				if err := s.runScopedWritingTool(ctx, prepared, turn, record, *writing, save); err != nil {
+				if err := s.runAnnotationTool(ctx, prepared, turn, record, target, &annotationReads, evidence, continuation, save); err != nil {
 					return nil, err
 				}
 			default:
-				if err := s.runTool(ctx, prepared, turn, record, evidence, save); err != nil {
-					return nil, err
+				var reused bool
+				if call.Name == reportsTool.Name {
+					reused, err = continuation.reuseWritingMaterial(ctx, s.queries, record)
+					if err != nil {
+						return nil, err
+					}
+				}
+				switch {
+				case reused || writing == nil && continuation.reuseEffect(record):
+					if err := save(s.queries); err != nil {
+						return nil, err
+					}
+				case writing != nil:
+					if err := s.runScopedWritingTool(ctx, prepared, turn, record, *writing, save); err != nil {
+						return nil, err
+					}
+				default:
+					if err := s.runTool(ctx, prepared, turn, record, evidence, save); err != nil {
+						return nil, err
+					}
 				}
 			}
 			if record.Receipt != nil && record.Receipt.Operation == readWritingInputsOperation {
@@ -236,14 +278,18 @@ func (s *Service) runModel(prepared PreparedTurn, turn *Turn, emit func(StreamEv
 			outputs = append(outputs, aiclient.FunctionOutputItem{CallID: call.ID, Name: call.Name, Output: output})
 			if err := emit(StreamEvent{
 				WireEvent: engine.WireEvent{Type: "tool-result", ToolName: &call.Name, ToolCallID: &call.ID},
-				Receipt:   record.Receipt, WriteReceipt: record.writeReceipt, PendingChange: record.PendingChange, ErrorCode: record.ErrorCode, Proposal: record.Proposal,
+				Receipt:   record.Receipt, WriteReceipt: record.writeReceipt, PendingChange: record.PendingChange, ErrorCode: record.ErrorCode, Proposal: record.Proposal, Skill: record.Skill,
 			}); err != nil {
 				return nil, err
 			}
 		}
 		if nextWriting != nil && (writing == nil || writing.ReceiptID != nextWriting.ReceiptID) {
 			writing = nextWriting
-			messages, writingSize, err := s.writingContext(ctx, prepared.sessionID, turn, *writing, budget)
+			activeWritingSystem := writingInstructions
+			if turn.Skill != nil && turn.Skill.ID == weeklyReportWriting {
+				activeWritingSystem = withSkill(activeWritingSystem, turn.Skill)
+			}
+			messages, writingSize, err := s.writingContext(ctx, prepared.sessionID, turn, *writing, len(activeWritingSystem), budget)
 			if errors.Is(err, errContextLimit) {
 				return ptr("The selected writing materials exceed the model context limit."), nil
 			}
@@ -252,8 +298,27 @@ func (s *Service) runModel(prepared PreparedTurn, turn *Turn, emit func(StreamEv
 			}
 			size = writingSize
 			model = s.provider(prepared.model, writingTools, aiclient.WithReplayOutputItems(true))
-			request.System = writingInstructions
+			request.System = activeWritingSystem
 			request.Messages = messages
+			request.FunctionOutputs = nil
+			request.PreviousResponseID = ""
+			continue
+		}
+		if loadedSkill {
+			// A new provider instance rebuilds the request with the skill's
+			// system instructions and preserves the paired tool call/result.
+			request.System = withSkill(system, turn.Skill)
+			current, currentSize := turn.transcript()
+			history, size, _, err = s.transcript(ctx, prepared.sessionID, turn.Sequence,
+				len(request.System)+continuation.receiptSize()+currentSize-len(turn.Message)-messageOverhead, turn.Message, budget)
+			if errors.Is(err, errContextLimit) {
+				return ptr(contextLimitMessage), nil
+			}
+			if err != nil {
+				return nil, err
+			}
+			model = s.provider(prepared.model, agentTools, aiclient.WithReplayOutputItems(true))
+			request.Messages = append(continuation.addReceipts(history), current[1:]...)
 			request.FunctionOutputs = nil
 			request.PreviousResponseID = ""
 			continue

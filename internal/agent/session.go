@@ -97,6 +97,9 @@ type Turn struct {
 	Error              *string          `json:"error,omitempty"`
 	Steps              []Step           `json:"steps"`
 	WriteReceipts      []WriteReceipt   `json:"writeReceipts,omitempty"`
+	Skill              *SkillUse        `json:"skill,omitempty"`
+
+	skillSelection skillSelection
 }
 
 type Step struct {
@@ -115,6 +118,7 @@ type ToolRecord struct {
 	WriteReceiptID int64             `json:"writeReceiptId,omitempty"`
 	PendingChange  *PendingChangeRef `json:"pendingChange,omitempty"`
 	Proposal       *ProposalRef      `json:"proposal,omitempty"`
+	Skill          *SkillUse         `json:"-"`
 
 	writeReceipt *WriteReceipt
 }
@@ -126,6 +130,8 @@ type Submission struct {
 	TimeZone               string       `json:"timeZone"`
 	ReasoningEffort        string       `json:"reasoningEffort,omitempty"`
 	PageContext            *PageContext `json:"pageContext,omitempty"`
+	SkillID                string       `json:"skillId,omitempty"`
+	ResumeTurnID           int64        `json:"resumeTurnId,omitempty"`
 }
 
 type PreparedTurn struct {
@@ -289,6 +295,9 @@ func (s *Service) PrepareTurn(ctx context.Context, sessionID int64, submission S
 		submission.TimeZone == "" || submission.TimeZone == "Local" {
 		return PreparedTurn{}, ErrInvalidInput
 	}
+	if submission.ResumeTurnID < 0 || (submission.SkillID != "" && submission.ResumeTurnID != 0) {
+		return PreparedTurn{}, ErrInvalidSkill
+	}
 	if err := submission.PageContext.validate(); err != nil {
 		return PreparedTurn{}, err
 	}
@@ -323,7 +332,8 @@ func (s *Service) PrepareTurn(ctx context.Context, sessionID int64, submission S
 				requestedEffort = turn.ModelParameters.RequestedReasoningEffort
 			}
 			if requestedEffort != submission.ReasoningEffort || existing.Message != submission.Message || existing.TimeZone != submission.TimeZone ||
-				existing.ExpectedSessionVersion != *submission.ExpectedSessionVersion || !samePageContext(turn.PageContext, submission.PageContext) {
+				existing.ExpectedSessionVersion != *submission.ExpectedSessionVersion || !samePageContext(turn.PageContext, submission.PageContext) ||
+				turn.skillSelection.RequestedSkillID != submission.SkillID || turn.skillSelection.ResumeTurnID != submission.ResumeTurnID {
 				return ErrSubmissionConflict
 			}
 			prepared.Replay = true
@@ -353,6 +363,18 @@ func (s *Service) PrepareTurn(ctx context.Context, sessionID int64, submission S
 		if err != nil {
 			return err
 		}
+		selection, err := prepareSkillSelection(ctx, tx, sessionID, submission)
+		if err != nil {
+			return err
+		}
+		var skillContext *string
+		if selection.Use != nil {
+			raw, err := json.Marshal(selection)
+			if err != nil {
+				return err
+			}
+			skillContext = ptr(string(raw))
+		}
 		prepared.model = cfg.Client
 		parameters, err := json.Marshal(turnModelParameters(cfg, submission.ReasoningEffort))
 		if err != nil {
@@ -370,7 +392,7 @@ func (s *Service) PrepareTurn(ctx context.Context, sessionID int64, submission S
 		row, err := tx.CreateAgentTurn(ctx, db.CreateAgentTurnParams{
 			SessionID: sessionID, ExpectedSessionVersion: *submission.ExpectedSessionVersion, ClientSubmissionID: submission.ClientSubmissionID,
 			Message: submission.Message, TimeZone: submission.TimeZone, Protocol: cfg.Client.Protocol, Model: cfg.Client.Model, CreatedAt: now.UnixMilli(),
-			ModelParametersJson: ptr(string(parameters)), PageContextJson: pageContext,
+			ModelParametersJson: ptr(string(parameters)), PageContextJson: pageContext, SkillContextJson: skillContext,
 		})
 		if err != nil {
 			return err
@@ -418,8 +440,16 @@ func turnFromRow(row db.AgentTurn) (Turn, error) {
 			return Turn{}, err
 		}
 	}
-	err := json.Unmarshal([]byte(row.StepsJson), &turn.Steps)
-	return turn, err
+	if row.SkillContextJson != nil {
+		if err := json.Unmarshal([]byte(*row.SkillContextJson), &turn.skillSelection); err != nil {
+			return Turn{}, err
+		}
+		turn.Skill = turn.skillSelection.Use
+	}
+	if err := json.Unmarshal([]byte(row.StepsJson), &turn.Steps); err != nil {
+		return Turn{}, err
+	}
+	return turn, nil
 }
 
 func decodeObject(raw string, out any) error {

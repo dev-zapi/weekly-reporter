@@ -61,13 +61,13 @@ func scopedHistoryTool(tool aiclient.Tool) aiclient.Tool {
 	return tool
 }
 
-func (s *Service) writingContext(ctx context.Context, sessionID int64, turn *Turn, material WritingMaterialReceipt, budget int) ([]aiclient.TranscriptMessage, int, error) {
+func (s *Service) writingContext(ctx context.Context, sessionID int64, turn *Turn, material WritingMaterialReceipt, systemBytes, budget int) ([]aiclient.TranscriptMessage, int, error) {
 	raw, err := json.Marshal(material)
 	if err != nil {
 		return nil, 0, err
 	}
 	current := aiclient.TranscriptMessage{Role: "user", Text: "Writing materials:\n" + string(raw) + "\n\nUser request:\n" + turn.Message}
-	size := len(writingInstructions) + len(current.Text) + 2*messageOverhead
+	size := systemBytes + len(current.Text) + 2*messageOverhead
 	if size > budget {
 		return nil, 0, errContextLimit
 	}

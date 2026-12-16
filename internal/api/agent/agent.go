@@ -23,6 +23,7 @@ func Mount(r chi.Router, queries *db.Queries, provider engine.ProviderFactory) {
 	h := handlers{service: systemagent.New(queries, provider)}
 	r.Group(func(r chi.Router) {
 		r.Use(workspaceAuth)
+		r.Get("/agent/skills", h.skills)
 		r.Get("/agent/sessions", h.list)
 		r.Get("/agent/sessions/{sessionID}/proposals/{proposalID}", h.reviewProposal)
 		r.Post("/agent/sessions/{sessionID}/proposals/{proposalID}/accept", h.acceptProposal)
@@ -62,6 +63,10 @@ func workspaceAuth(next http.Handler) http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		next.ServeHTTP(w, r)
 	})
+}
+
+func (h handlers) skills(w http.ResponseWriter, _ *http.Request) {
+	respond.JSON(w, http.StatusOK, systemagent.Skills())
 }
 
 func (h handlers) list(w http.ResponseWriter, r *http.Request) {
@@ -251,7 +256,7 @@ func writeError(w http.ResponseWriter, err error) {
 		respond.Error(w, http.StatusNotFound, "Agent session or turn not found.", "AGENT_NOT_FOUND")
 	case errors.Is(err, systemagent.ErrSubmissionConflict), errors.Is(err, systemagent.ErrConflict), errors.Is(err, systemagent.ErrArchivedSession), errors.Is(err, systemagent.ErrAdoptedSession):
 		respond.Error(w, http.StatusConflict, err.Error(), "AGENT_CONFLICT")
-	case errors.Is(err, systemagent.ErrInvalidInput), errors.Is(err, systemagent.ErrInvalidPageContext), errors.Is(err, systemagent.ErrInvalidSessionEdit):
+	case errors.Is(err, systemagent.ErrInvalidInput), errors.Is(err, systemagent.ErrInvalidPageContext), errors.Is(err, systemagent.ErrInvalidSessionEdit), errors.Is(err, systemagent.ErrInvalidSkill):
 		respond.Error(w, http.StatusBadRequest, err.Error(), "INVALID_AGENT_INPUT")
 	case errors.Is(err, systemagent.ErrModelMissing):
 		respond.Error(w, http.StatusConflict, err.Error(), "AGENT_MODEL_REQUIRED")

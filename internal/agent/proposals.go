@@ -112,7 +112,7 @@ func proposalRef(row db.AgentFinalProposal) ProposalRef {
 	}
 }
 
-func (s *Service) proposeFinal(ctx context.Context, prepared PreparedTurn, turn *Turn, record *ToolRecord, selected *WritingMaterialReceipt, save func(*db.Queries) error) error {
+func (s *Service) proposeFinal(ctx context.Context, prepared PreparedTurn, turn *Turn, record *ToolRecord, selected *WritingMaterialReceipt, continuation *skillContinuation, save func(*db.Queries) error) error {
 	var input finalProposalInput
 	if err := decodeObject(record.Input, &input); err != nil || strings.TrimSpace(input.Content) == "" || input.Summary == nil {
 		record.Error = "Provide a complete Markdown candidate and a short summary."
@@ -145,6 +145,9 @@ func (s *Service) proposeFinal(ctx context.Context, prepared PreparedTurn, turn 
 	summary, err := json.Marshal(input.Summary)
 	if err != nil {
 		return err
+	}
+	if continuation.reuseProposal(record, input, *selected, summary, handling) {
+		return save(s.queries)
 	}
 	err = s.queries.InImmediateTx(ctx, func(tx *db.Queries) error {
 		current, err := tx.GetAgentTurn(ctx, db.GetAgentTurnParams{ID: turn.ID, SessionID: prepared.sessionID})

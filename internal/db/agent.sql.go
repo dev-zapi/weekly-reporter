@@ -67,14 +67,14 @@ func (q *Queries) CreateAgentSession(ctx context.Context, arg CreateAgentSession
 
 const createAgentTurn = `-- name: CreateAgentTurn :one
 INSERT INTO agent_turns (
-    session_id, sequence, client_submission_id, message, time_zone, status, protocol, model, created_at, expected_session_version, model_parameters_json, page_context_json
+    session_id, sequence, client_submission_id, message, time_zone, status, protocol, model, created_at, expected_session_version, model_parameters_json, page_context_json, skill_context_json
 ) VALUES (
     ?1,
     (SELECT coalesce(max(sequence), 0) + 1 FROM agent_turns WHERE session_id = ?1),
     ?2, ?3, ?4, 'running',
-    ?5, ?6, ?7, ?8, ?9, ?10
+    ?5, ?6, ?7, ?8, ?9, ?10, ?11
 )
-RETURNING id, session_id, sequence, client_submission_id, message, time_zone, status, protocol, model, steps_json, error_message, created_at, finished_at, expected_session_version, model_parameters_json, page_context_json
+RETURNING id, session_id, sequence, client_submission_id, message, time_zone, status, protocol, model, steps_json, error_message, created_at, finished_at, expected_session_version, model_parameters_json, page_context_json, skill_context_json
 `
 
 type CreateAgentTurnParams struct {
@@ -88,6 +88,7 @@ type CreateAgentTurnParams struct {
 	ExpectedSessionVersion int64   `json:"expected_session_version"`
 	ModelParametersJson    *string `json:"model_parameters_json"`
 	PageContextJson        *string `json:"page_context_json"`
+	SkillContextJson       *string `json:"skill_context_json"`
 }
 
 func (q *Queries) CreateAgentTurn(ctx context.Context, arg CreateAgentTurnParams) (AgentTurn, error) {
@@ -102,6 +103,7 @@ func (q *Queries) CreateAgentTurn(ctx context.Context, arg CreateAgentTurnParams
 		arg.ExpectedSessionVersion,
 		arg.ModelParametersJson,
 		arg.PageContextJson,
+		arg.SkillContextJson,
 	)
 	var i AgentTurn
 	err := row.Scan(
@@ -121,6 +123,7 @@ func (q *Queries) CreateAgentTurn(ctx context.Context, arg CreateAgentTurnParams
 		&i.ExpectedSessionVersion,
 		&i.ModelParametersJson,
 		&i.PageContextJson,
+		&i.SkillContextJson,
 	)
 	return i, err
 }
@@ -179,7 +182,7 @@ func (q *Queries) GetAgentSession(ctx context.Context, id int64) (AgentSession, 
 }
 
 const getAgentTurn = `-- name: GetAgentTurn :one
-SELECT id, session_id, sequence, client_submission_id, message, time_zone, status, protocol, model, steps_json, error_message, created_at, finished_at, expected_session_version, model_parameters_json, page_context_json FROM agent_turns WHERE session_id = ? AND id = ?
+SELECT id, session_id, sequence, client_submission_id, message, time_zone, status, protocol, model, steps_json, error_message, created_at, finished_at, expected_session_version, model_parameters_json, page_context_json, skill_context_json FROM agent_turns WHERE session_id = ? AND id = ?
 `
 
 type GetAgentTurnParams struct {
@@ -207,12 +210,13 @@ func (q *Queries) GetAgentTurn(ctx context.Context, arg GetAgentTurnParams) (Age
 		&i.ExpectedSessionVersion,
 		&i.ModelParametersJson,
 		&i.PageContextJson,
+		&i.SkillContextJson,
 	)
 	return i, err
 }
 
 const getAgentTurnBySubmission = `-- name: GetAgentTurnBySubmission :one
-SELECT id, session_id, sequence, client_submission_id, message, time_zone, status, protocol, model, steps_json, error_message, created_at, finished_at, expected_session_version, model_parameters_json, page_context_json FROM agent_turns WHERE session_id = ? AND client_submission_id = ?
+SELECT id, session_id, sequence, client_submission_id, message, time_zone, status, protocol, model, steps_json, error_message, created_at, finished_at, expected_session_version, model_parameters_json, page_context_json, skill_context_json FROM agent_turns WHERE session_id = ? AND client_submission_id = ?
 `
 
 type GetAgentTurnBySubmissionParams struct {
@@ -240,6 +244,7 @@ func (q *Queries) GetAgentTurnBySubmission(ctx context.Context, arg GetAgentTurn
 		&i.ExpectedSessionVersion,
 		&i.ModelParametersJson,
 		&i.PageContextJson,
+		&i.SkillContextJson,
 	)
 	return i, err
 }
@@ -300,8 +305,62 @@ func (q *Queries) ListAgentSessions(ctx context.Context, arg ListAgentSessionsPa
 	return items, nil
 }
 
+const listAgentSkillWorkflowTurns = `-- name: ListAgentSkillWorkflowTurns :many
+SELECT id, session_id, sequence, client_submission_id, message, time_zone, status, protocol, model, steps_json, error_message, created_at, finished_at, expected_session_version, model_parameters_json, page_context_json, skill_context_json FROM agent_turns
+WHERE session_id = ?1 AND id < ?2
+  AND (id = ?3 OR json_extract(skill_context_json, '$.use.workflowTurnId') = ?3)
+ORDER BY sequence DESC
+`
+
+type ListAgentSkillWorkflowTurnsParams struct {
+	SessionID  int64 `json:"session_id"`
+	CurrentID  int64 `json:"current_id"`
+	WorkflowID int64 `json:"workflow_id"`
+}
+
+func (q *Queries) ListAgentSkillWorkflowTurns(ctx context.Context, arg ListAgentSkillWorkflowTurnsParams) ([]AgentTurn, error) {
+	rows, err := q.db.QueryContext(ctx, listAgentSkillWorkflowTurns, arg.SessionID, arg.CurrentID, arg.WorkflowID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentTurn{}
+	for rows.Next() {
+		var i AgentTurn
+		if err := rows.Scan(
+			&i.ID,
+			&i.SessionID,
+			&i.Sequence,
+			&i.ClientSubmissionID,
+			&i.Message,
+			&i.TimeZone,
+			&i.Status,
+			&i.Protocol,
+			&i.Model,
+			&i.StepsJson,
+			&i.ErrorMessage,
+			&i.CreatedAt,
+			&i.FinishedAt,
+			&i.ExpectedSessionVersion,
+			&i.ModelParametersJson,
+			&i.PageContextJson,
+			&i.SkillContextJson,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAgentTurns = `-- name: ListAgentTurns :many
-SELECT id, session_id, sequence, client_submission_id, message, time_zone, status, protocol, model, steps_json, error_message, created_at, finished_at, expected_session_version, model_parameters_json, page_context_json FROM agent_turns
+SELECT id, session_id, sequence, client_submission_id, message, time_zone, status, protocol, model, steps_json, error_message, created_at, finished_at, expected_session_version, model_parameters_json, page_context_json, skill_context_json FROM agent_turns
 WHERE session_id = ?1
   AND (?2 = 0 OR sequence < ?2)
 ORDER BY sequence DESC
@@ -340,6 +399,7 @@ func (q *Queries) ListAgentTurns(ctx context.Context, arg ListAgentTurnsParams) 
 			&i.ExpectedSessionVersion,
 			&i.ModelParametersJson,
 			&i.PageContextJson,
+			&i.SkillContextJson,
 		); err != nil {
 			return nil, err
 		}
@@ -368,16 +428,20 @@ func (q *Queries) RecoverAgentTurns(ctx context.Context, finishedAt *int64) erro
 }
 
 const saveAgentTurnSteps = `-- name: SaveAgentTurnSteps :exec
-UPDATE agent_turns SET steps_json = ? WHERE id = ? AND status = 'running'
+UPDATE agent_turns
+SET steps_json = ?1,
+    skill_context_json = coalesce(?2, skill_context_json)
+WHERE id = ?3 AND status = 'running'
 `
 
 type SaveAgentTurnStepsParams struct {
-	StepsJson string `json:"steps_json"`
-	ID        int64  `json:"id"`
+	StepsJson        string  `json:"steps_json"`
+	SkillContextJson *string `json:"skill_context_json"`
+	ID               int64   `json:"id"`
 }
 
 func (q *Queries) SaveAgentTurnSteps(ctx context.Context, arg SaveAgentTurnStepsParams) error {
-	_, err := q.db.ExecContext(ctx, saveAgentTurnSteps, arg.StepsJson, arg.ID)
+	_, err := q.db.ExecContext(ctx, saveAgentTurnSteps, arg.StepsJson, arg.SkillContextJson, arg.ID)
 	return err
 }
 

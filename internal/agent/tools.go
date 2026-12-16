@@ -17,6 +17,7 @@ import (
 )
 
 var agentTools = []aiclient.Tool{
+	skillsTool,
 	templatesTool,
 	stylesTool,
 	eventTool,

@@ -119,7 +119,7 @@ type annotationReplyReceipt struct {
 
 func (s *Service) runAnnotationTool(
 	ctx context.Context, prepared PreparedTurn, turn *Turn, record *ToolRecord, material *WritingMaterialReceipt,
-	reads *int, evidence *ChangeEvidence, save func(*db.Queries) error,
+	reads *int, evidence *ChangeEvidence, continuation *skillContinuation, save func(*db.Queries) error,
 ) error {
 	if !annotationRequested(turn.Message) {
 		record.Error, record.ErrorCode = "The user must explicitly ask about report annotations.", "ANNOTATION_REQUEST_REQUIRED"
@@ -131,7 +131,7 @@ func (s *Service) runAnnotationTool(
 		return nil
 	}
 	if input.Operation == "reply" {
-		return s.appendAnnotationReply(ctx, prepared, turn, record, material, input, evidence, save)
+		return s.appendAnnotationReply(ctx, prepared, turn, record, material, input, evidence, continuation, save)
 	}
 	params := annotationReadParams{}
 	if err := decodeObject(string(input.Params), &params); err != nil || input.Reason != "" ||
@@ -324,7 +324,7 @@ func annotationAuthor(sessionID, turnID int64) reportannotations.Author {
 
 func (s *Service) appendAnnotationReply(
 	ctx context.Context, prepared PreparedTurn, turn *Turn, record *ToolRecord, material *WritingMaterialReceipt,
-	input toolInput, evidence *ChangeEvidence, save func(*db.Queries) error,
+	input toolInput, evidence *ChangeEvidence, continuation *skillContinuation, save func(*db.Queries) error,
 ) error {
 	var params struct {
 		annotationScope
@@ -345,6 +345,9 @@ func (s *Service) appendAnnotationReply(
 	if !replyRequest.MatchString(turn.Message) {
 		record.Error, record.ErrorCode = "The user must explicitly request an independent annotation reply.", "ANNOTATION_REPLY_REQUEST_REQUIRED"
 		return nil
+	}
+	if continuation.reuseEffect(record) {
+		return save(s.queries)
 	}
 	reply := annotationReplyParams{params.annotationScope, params.Number, strings.TrimSpace(params.Body), annotationAuthor(prepared.sessionID, turn.ID)}
 	raw, err := json.Marshal(reply)

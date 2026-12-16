@@ -132,6 +132,23 @@ export function proposalReviewURL(proposal: ProposalRef) {
   return `/reports/${proposal.reportId}?audience=${proposal.audience}&proposalId=${proposal.id}&proposalSessionId=${proposal.sessionId}`
 }
 
+export type SkillMetadata = {
+  id: string
+  name: string
+  description: string
+  useWhen: string
+  version: string
+  source: string
+}
+
+export type SkillUse = SkillMetadata & {
+  instructions: string
+  mode: 'selected' | 'loaded' | 'resumed'
+  toolCallId?: string
+  resumeTurnId?: number
+  resumeSequence?: number
+}
+
 export type Turn = {
   id: number
   sequence: number
@@ -144,6 +161,7 @@ export type Turn = {
   protocol: string
   modelParameters?: TurnModelParameters
   error?: string
+  skill?: SkillUse
   writeReceipts?: WriteReceipt[]
   steps: { text?: string; syncReceipt?: SyncReceipt; tools?: { receipt?: ReadReceipt; error?: string; proposal?: ProposalRef }[] }[]
 }
@@ -156,14 +174,22 @@ export type Submission = {
   expectedSessionVersion: number
   clientSubmissionId: string
   reasoningEffort?: ReasoningEffort
+  skillId?: string
+  resumeTurnId?: number
 }
 
 export type StreamEvent =
   | Exclude<GenerationStreamEvent, { type: 'tool-result' | 'start' | 'finish' }>
-  | (Extract<GenerationStreamEvent, { type: 'start' }> & { modelParameters?: TurnModelParameters; syncReceipt?: SyncReceipt })
-  | (Extract<GenerationStreamEvent, { type: 'tool-result' }> & { receipt?: ReadReceipt; writeReceipt?: WriteReceipt; pendingChange?: PendingChangeRef; proposal?: ProposalRef })
+  | (Extract<GenerationStreamEvent, { type: 'start' }> & { modelParameters?: TurnModelParameters; syncReceipt?: SyncReceipt; skill?: SkillUse })
+  | (Extract<GenerationStreamEvent, { type: 'tool-result' }> & { receipt?: ReadReceipt; writeReceipt?: WriteReceipt; pendingChange?: PendingChangeRef; proposal?: ProposalRef; skill?: SkillUse })
   | (Extract<GenerationStreamEvent, { type: 'finish' }> & { syncReceipt?: SyncReceipt })
   | { type: 'sync-progress'; syncProgress: SyncBranchReceipt & { sourceId: number } }
+
+export async function agentSkills(signal: AbortSignal): Promise<SkillMetadata[]> {
+  const response = await apiFetch('/api/agent/skills', { signal })
+  if (!response.ok) throw new Error('Could not load the built-in skills.')
+  return response.json() as Promise<SkillMetadata[]>
+}
 
 export async function sessionResponse(path = '', init?: RequestInit): Promise<Response> {
   const response = await apiFetch(`/api/agent/sessions${path}`, init)

@@ -78,6 +78,11 @@ func (s *Service) transcript(ctx context.Context, sessionID, sequence int64, sys
 func (turn Turn) transcript() ([]aiclient.TranscriptMessage, int) {
 	history := []aiclient.TranscriptMessage{{Role: "user", Text: turn.Message}}
 	size := len(turn.Message) + messageOverhead
+	if turn.Skill != nil {
+		label := fmt.Sprintf("Built-in skill used in turn %d: %s (%s).", turn.ID, turn.Skill.ID, turn.Skill.Version)
+		history = append(history, aiclient.TranscriptMessage{Role: "assistant", Text: label})
+		size += len(label) + messageOverhead
+	}
 	for i, step := range turn.Steps {
 		text := step.Text
 		if step.SyncReceipt != nil {
@@ -111,14 +116,33 @@ func toolPairSize(id, name, input, output string) int {
 func (turn Turn) compactTranscript() ([]aiclient.TranscriptMessage, int) {
 	// Retain the request, decisions, and exact tool references from older
 	// turns. The timeline bodies remain available in the stored receipts.
-	archive := turn
-	archive.Message = ""
-	archive.PageContext = nil
-	archive.WriteReceipts = slices.Clone(turn.WriteReceipts)
-	for i := range archive.WriteReceipts {
-		archive.WriteReceipts[i].Result = nil
+	type skillReference struct {
+		ID           string `json:"id"`
+		Version      string `json:"version"`
+		ResumeTurnID int64  `json:"resumeTurnId,omitempty"`
 	}
-	archive.Steps = slices.Clone(turn.Steps)
+	type writeReference struct {
+		ID         int64  `json:"id"`
+		Operation  string `json:"operation"`
+		ResourceID int64  `json:"resourceId"`
+		Modified   bool   `json:"modified,omitempty"`
+		UndoneAt   *int64 `json:"undoneAt,omitempty"`
+	}
+	archive := struct {
+		ID            int64            `json:"id"`
+		Status        string           `json:"status"`
+		Skill         *skillReference  `json:"skill,omitempty"`
+		Steps         []Step           `json:"steps"`
+		WriteReceipts []writeReference `json:"writeReceipts,omitempty"`
+	}{ID: turn.ID, Status: turn.Status, Steps: slices.Clone(turn.Steps)}
+	for _, receipt := range turn.WriteReceipts {
+		archive.WriteReceipts = append(archive.WriteReceipts, writeReference{
+			receipt.ID, receipt.Operation, receipt.ResourceID, receipt.Modified, receipt.UndoneAt,
+		})
+	}
+	if turn.Skill != nil {
+		archive.Skill = &skillReference{turn.Skill.ID, turn.Skill.Version, turn.Skill.ResumeTurnID}
+	}
 	for i, step := range archive.Steps {
 		if step.SyncReceipt != nil {
 			archive.Steps[i].Text = step.SyncReceipt.transcriptSummary()

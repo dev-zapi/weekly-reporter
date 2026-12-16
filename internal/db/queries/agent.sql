@@ -32,12 +32,12 @@ DELETE FROM agent_sessions WHERE id = ?;
 
 -- name: CreateAgentTurn :one
 INSERT INTO agent_turns (
-    session_id, sequence, client_submission_id, message, time_zone, status, protocol, model, created_at, expected_session_version, model_parameters_json, page_context_json
+    session_id, sequence, client_submission_id, message, time_zone, status, protocol, model, created_at, expected_session_version, model_parameters_json, page_context_json, skill_context_json
 ) VALUES (
     sqlc.arg(session_id),
     (SELECT coalesce(max(sequence), 0) + 1 FROM agent_turns WHERE session_id = sqlc.arg(session_id)),
     sqlc.arg(client_submission_id), sqlc.arg(message), sqlc.arg(time_zone), 'running',
-    sqlc.arg(protocol), sqlc.arg(model), sqlc.arg(created_at), sqlc.arg(expected_session_version), sqlc.narg(model_parameters_json), sqlc.narg(page_context_json)
+    sqlc.arg(protocol), sqlc.arg(model), sqlc.arg(created_at), sqlc.arg(expected_session_version), sqlc.narg(model_parameters_json), sqlc.narg(page_context_json), sqlc.narg(skill_context_json)
 )
 RETURNING *;
 
@@ -58,7 +58,10 @@ ORDER BY sequence DESC
 LIMIT sqlc.arg(page_size);
 
 -- name: SaveAgentTurnSteps :exec
-UPDATE agent_turns SET steps_json = ? WHERE id = ? AND status = 'running';
+UPDATE agent_turns
+SET steps_json = sqlc.arg(steps_json),
+    skill_context_json = coalesce(sqlc.narg(skill_context_json), skill_context_json)
+WHERE id = sqlc.arg(id) AND status = 'running';
 
 -- name: FinishAgentTurn :exec
 UPDATE agent_turns
@@ -71,3 +74,9 @@ SET status = 'aborted', error_message = 'The server restarted before this turn f
     steps_json = CASE WHEN json_valid(steps_json) AND json_extract(steps_json, '$[0].syncReceipt.status') = 'running'
                       THEN json_set(steps_json, '$[0].syncReceipt.status', 'stopped') ELSE steps_json END
 WHERE status = 'running';
+
+-- name: ListAgentSkillWorkflowTurns :many
+SELECT * FROM agent_turns
+WHERE session_id = sqlc.arg(session_id) AND id < sqlc.arg(current_id)
+  AND (id = sqlc.arg(workflow_id) OR json_extract(skill_context_json, '$.use.workflowTurnId') = sqlc.arg(workflow_id))
+ORDER BY sequence DESC;

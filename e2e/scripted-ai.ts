@@ -76,7 +76,7 @@ function messageText(message: OpenAIMessage): string {
 
 function scriptedStep(input: OpenAIRequest): ScriptedStep | null {
   const messages = input.messages ?? []
-  const markerIndex = messages.findIndex((message) => message.role === 'user' && SCRIPT_MARKER.test(messageText(message)))
+  const markerIndex = messages.findLastIndex((message) => message.role === 'user' && SCRIPT_MARKER.test(messageText(message)))
   if (markerIndex < 0) return null
   const marker = messageText(messages[markerIndex]).match(SCRIPT_MARKER)
   if (!marker) return null
@@ -121,6 +121,18 @@ function scriptedStep(input: OpenAIRequest): ScriptedStep | null {
       if (key in step.parameters && (input[key] ?? null) !== step.parameters[key]) {
         throw new Error(`Scripted AI did not receive expected ${key} at step ${stepIndex + 1}`)
       }
+    }
+  }
+  if (step.kind === 'stream' && step.toolCalls?.some((call) => call.arguments.receiptId === '$writingReceiptId')) {
+    if (!isolatedWriting) throw new Error('Scripted writing receipt requires a scoped writing request')
+    const material = messageText(messages[markerIndex]).split('\n\nUser request:\n', 1)[0].slice('Writing materials:\n'.length)
+    const { receiptId } = JSON.parse(material) as { receiptId?: number }
+    if (typeof receiptId !== 'number' || !Number.isSafeInteger(receiptId) || receiptId < 1) throw new Error('Scripted writing request did not receive a receipt ID')
+    return {
+      ...step,
+      toolCalls: step.toolCalls.map((call) => call.arguments.receiptId === '$writingReceiptId'
+        ? { ...call, arguments: { ...call.arguments, receiptId } }
+        : call),
     }
   }
   return step

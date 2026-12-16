@@ -12,9 +12,9 @@ import { Textarea } from '@/components/ui/textarea'
 import { formatSystemDateTime } from '@/lib/time-format'
 import { loadModelPreferences, modelPreferencesChanged, reasoningEffortLabels, type ModelPreferences, type ReasoningEffort } from '@/lib/model-parameters'
 import {
-  proposalReviewURL, readTurnStream, sessionJSON, SessionRequestError, sessionResponse,
+  agentSkills, proposalReviewURL, readTurnStream, sessionJSON, SessionRequestError, sessionResponse,
   type History, type PageContext, type PendingChange, type ProposalRef, type ReadReceipt, type Session,
-  type SessionEdit, type SessionPage, type StreamEvent, type Submission, type SyncReceipt, type Turn,
+  type SessionEdit, type SessionPage, type SkillMetadata, type SkillUse, type StreamEvent, type Submission, type SyncReceipt, type Turn,
   type TurnModelParameters, type WriteReceipt,
 } from './api'
 import { AgentDockContext, type DockNavigation, type DockPage, type DockSource } from './dock-context'
@@ -211,6 +211,7 @@ type LiveTurn = {
   model?: string
   protocol?: string
   modelParameters?: TurnModelParameters
+  skill?: SkillUse
   message: string
   texts: string[]
   receipts: ReadReceipt[]
@@ -233,6 +234,8 @@ function Conversation({ path, workspace, visible, pageContext, onCreate, onSessi
   const [history, setHistory] = useState<History | null>(null)
   const [draft, setDraft] = useState('')
   const [preferences, setPreferences] = useState<ModelPreferences>()
+  const [skills, setSkills] = useState<SkillMetadata[]>([])
+  const [skillOption, setSkillOption] = useState('')
   const [reasoningEffort, setReasoningEffort] = useState<ReasoningEffort | 'auto'>('auto')
   const enabledEfforts = preferences?.enabledEfforts ?? []
   const [live, setLive] = useState<LiveTurn | null>(null)
@@ -281,6 +284,17 @@ function Conversation({ path, workspace, visible, pageContext, onCreate, onSessi
   }, [path, receiveHistory])
 
   useEffect(() => () => controller.current?.abort(), [])
+
+  useEffect(() => {
+    if (!visible) return
+    const controller = new AbortController()
+    void agentSkills(controller.signal).then((skills) => {
+      if (!controller.signal.aborted) setSkills(skills)
+    }).catch(() => {
+      // The composer still supports automatic selection when the catalog is unavailable.
+    })
+    return () => controller.abort()
+  }, [visible])
 
   const composerEnabled = !running && !history?.session.archived && (!path || Boolean(history))
   useEffect(() => {
@@ -367,6 +381,8 @@ function Conversation({ path, workspace, visible, pageContext, onCreate, onSessi
     if (!composerEnabled || !message || managing || submitting.current) return
     const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone
     const requestedEffort = reasoningEffort === 'auto' ? undefined : reasoningEffort
+    const resumeTurnId = skillOption.startsWith('resume:') ? Number(skillOption.slice(7)) : undefined
+    const skillId = resumeTurnId ? undefined : skillOption || undefined
     submitting.current = true
     const request = new AbortController()
     controller.current = request
@@ -377,6 +393,7 @@ function Conversation({ path, workspace, visible, pageContext, onCreate, onSessi
     const acknowledge = () => {
       accepted = true
       setDraft('')
+      setSkillOption('')
     }
     const onEvent = (event: StreamEvent) => {
       if (event.type === 'start') {
@@ -399,8 +416,9 @@ function Conversation({ path, workspace, visible, pageContext, onCreate, onSessi
       }
       const retry = pending.current
       submission = retry?.message === message && retry.timeZone === timeZone && retry.reasoningEffort === requestedEffort
+        && retry.skillId === skillId && retry.resumeTurnId === resumeTurnId
         && JSON.stringify(retry.pageContext) === JSON.stringify(pageContext) ? retry : {
-          message, timeZone, reasoningEffort: requestedEffort, pageContext,
+          message, timeZone, reasoningEffort: requestedEffort, pageContext, skillId, resumeTurnId,
           expectedSessionVersion: session.version, clientSubmissionId: crypto.getRandomValues(new Uint32Array(4)).join('-'),
         }
       pending.current = submission
@@ -570,6 +588,7 @@ function Conversation({ path, workspace, visible, pageContext, onCreate, onSessi
             <article key={turn.id} className={styles.turn}>
               <Message speaker="You" text={turn.message} />
               <TurnModel model={turn.model} protocol={turn.protocol} parameters={turn.modelParameters} />
+              {turn.skill && <TurnSkill skill={turn.skill} />}
               {turn.steps.map((step, index) => step.syncReceipt
                 ? <SyncReceiptDetails key={index} value={step.syncReceipt} interrupted={turn.status === 'aborted'} />
                 : step.text && <Message key={index} speaker="Agent" text={step.text} />)}
@@ -583,6 +602,7 @@ function Conversation({ path, workspace, visible, pageContext, onCreate, onSessi
             <article className={styles.turn}>
               <Message speaker="You" text={live.message} />
               {live.model && <TurnModel model={live.model} protocol={live.protocol} parameters={live.modelParameters} />}
+              {live.skill && <TurnSkill skill={live.skill} />}
               {live.texts.map((text, index) => text && <Message key={index} speaker="Agent" text={text} />)}
               {live.proposal && <ProposalLink proposal={live.proposal} />}
               {live.syncReceipt && <SyncReceiptDetails value={live.syncReceipt} />}
@@ -596,6 +616,23 @@ function Conversation({ path, workspace, visible, pageContext, onCreate, onSessi
           <Textarea ref={composer} id="agent-message" value={draft} onChange={(event) => setDraft(event.target.value)}
             placeholder="What did I work on yesterday?" disabled={!composerEnabled} rows={workspace ? 3 : 2} />
           <div className={styles.composerActions}>
+            <div className={styles.reasoningPicker}>
+              <label htmlFor="agent-skill">Skill</label>
+              <select id="agent-skill" value={skillOption} disabled={!composerEnabled || managing}
+                onChange={(event) => setSkillOption(event.currentTarget.value)}>
+                <option value="">Automatic</option>
+                {skills.map((skill) => <option key={skill.id} value={skill.id}>{skill.name}</option>)}
+                {savedTurns.some((turn) => turn.skill) && (
+                  <optgroup label="Continue a skill workflow">
+                    {[...savedTurns].reverse().map((turn) => turn.skill && (
+                      <option key={turn.id} value={`resume:${turn.id}`}>
+                        Continue {turn.skill.name} from turn {turn.sequence}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+              </select>
+            </div>
             {enabledEfforts.length > 0 && (
               <div className={styles.reasoningPicker}>
                 <label htmlFor="agent-reasoning">Reasoning effort</label>
@@ -673,11 +710,24 @@ function Conversation({ path, workspace, visible, pageContext, onCreate, onSessi
   )
 }
 
+const skillModes = { selected: 'Selected for this turn', loaded: 'Loaded by the Agent', resumed: 'Resumed' }
+
+function TurnSkill({ skill }: { skill: SkillUse }) {
+  return (
+    <details className={styles.turnSkill}>
+      <summary>{skill.name} · {skillModes[skill.mode]}</summary>
+      {skill.resumeSequence && <p>Resumed from turn {skill.resumeSequence}</p>}
+      <p>Source {skill.source} · Version <code>{skill.version}</code></p>
+      <ReactMarkdown>{skill.instructions}</ReactMarkdown>
+    </details>
+  )
+}
+
 function updateLiveTurn(turn: LiveTurn, event: StreamEvent): LiveTurn {
   switch (event.type) {
     case 'start':
       return { ...turn, id: event.turnId, model: event.model, protocol: event.protocol,
-        modelParameters: event.modelParameters, syncReceipt: event.syncReceipt }
+        modelParameters: event.modelParameters, syncReceipt: event.syncReceipt, skill: event.skill }
     case 'working':
       return { ...turn, texts: [...turn.texts, ''], activity: event.label }
     case 'text-delta': {
@@ -688,6 +738,7 @@ function updateLiveTurn(turn: LiveTurn, event: StreamEvent): LiveTurn {
     case 'tool-call':
       return { ...turn, activity: 'Using a tool' }
     case 'tool-result': {
+      if (event.skill) return { ...turn, skill: event.skill, receipts: event.receipt ? [...turn.receipts, event.receipt] : turn.receipts }
       if (event.proposal) return { ...turn, proposal: event.proposal }
       if (event.pendingChange) return { ...turn, pendingChanges: turn.pendingChanges + 1 }
       const write = event.writeReceipt

@@ -94,6 +94,16 @@ func loadTurn(ctx context.Context, queries *db.Queries, row db.AgentTurn) (Turn,
 				break
 			}
 		}
+		if record.writeReceipt == nil {
+			saved, err := queries.GetSessionAgentWriteReceipt(ctx, db.GetSessionAgentWriteReceiptParams{
+				SessionID: row.SessionID, ID: record.WriteReceiptID,
+			})
+			if err != nil {
+				return Turn{}, err
+			}
+			receipt := writeReceiptFromRow(saved)
+			record.writeReceipt = &receipt
+		}
 	}
 	return turn, nil
 }
