@@ -28,3 +28,38 @@ DELETE FROM report_annotation_counters WHERE report_id = ?;
 -- name: TransferReportAnnotationScope :exec
 UPDATE report_annotation_counters SET variant_id = sqlc.arg('to_variant_id')
 WHERE variant_id = sqlc.arg('from_variant_id');
+
+-- name: InsertReportAnnotationEntry :one
+INSERT INTO report_annotation_entries (annotation_id, kind, body, author, created_at)
+VALUES (?, ?, ?, ?, ?)
+RETURNING *;
+
+-- name: ListReportAnnotationEntries :many
+SELECT * FROM report_annotation_entries
+WHERE annotation_id = ?
+ORDER BY id;
+
+-- name: DeleteReportAnnotationReply :execrows
+DELETE FROM report_annotation_entries
+WHERE id = ? AND annotation_id = ? AND kind = 'reply';
+
+-- name: GetReportAnnotationEntry :one
+SELECT * FROM report_annotation_entries
+WHERE id = ? AND annotation_id = ?;
+
+-- name: UpdateReportAnnotationThread :one
+UPDATE report_annotations
+SET status = ?, updated_at = ?, revision = revision + 1
+WHERE id = ?
+RETURNING *;
+
+-- name: DeleteReportAnnotation :exec
+DELETE FROM report_annotations WHERE id = ?;
+
+-- name: InsertReportAnnotationReference :exec
+INSERT INTO report_annotation_references (annotation_id, referenced_event_id)
+VALUES (?, ?);
+
+-- name: InsertReportAnnotationReplyReference :exec
+INSERT INTO report_annotation_reply_references (reply_id, referenced_event_id)
+VALUES (?, ?);

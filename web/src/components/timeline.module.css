@@ -1340,3 +1340,24 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+.annotationCitations {
+  display: grid;
+  gap: 6px;
+  border-inline-start: 2px solid var(--tl-line);
+  padding-inline-start: 10px;
+  font-size: 12px;
+  color: var(--tl-secondary);
+}
+
+.annotationCitations li {
+  display: grid;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+
+.annotationCitations a {
+  color: var(--tl-cobalt-dark);
+  font-weight: 600;
+  text-decoration: underline;
+}

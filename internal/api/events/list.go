@@ -204,7 +204,8 @@ func List(ctx context.Context, queries *db.Queries, query ListQuery) (ListPage, 
 // ListEvent 在 eventJSON 之上多带 commentReferrerCount（评论引用数）。
 type ListEvent struct {
 	eventJSON
-	CommentReferrerCount int64 `json:"commentReferrerCount"`
+	CommentReferrerCount    int64 `json:"commentReferrerCount"`
+	AnnotationReferrerCount int64 `json:"annotationReferrerCount,omitempty"`
 	// unixEventTime 是 nextCursor 用的秒级原始值（响应里 eventTime 是 ISO 字符串）。
 	unixEventTime int64
 }
@@ -212,52 +213,55 @@ type ListEvent struct {
 // MarshalJSON 保证键顺序与 drizzle 的 select 投影一致，并让内嵌结构体不塌陷。
 func (e ListEvent) MarshalJSON() ([]byte, error) {
 	type raw struct {
-		ID                   int64           `json:"id"`
-		EventTime            string          `json:"eventTime"`
-		Source               string          `json:"source"`
-		Content              string          `json:"content"`
-		Metadata             json.RawMessage `json:"metadata"`
-		Category             *string         `json:"category"`
-		IsImportant          *bool           `json:"isImportant"`
-		CreatedAt            string          `json:"createdAt"`
-		UpdatedAt            string          `json:"updatedAt"`
-		CommentReferrerCount int64           `json:"commentReferrerCount"`
+		ID                      int64           `json:"id"`
+		EventTime               string          `json:"eventTime"`
+		Source                  string          `json:"source"`
+		Content                 string          `json:"content"`
+		Metadata                json.RawMessage `json:"metadata"`
+		Category                *string         `json:"category"`
+		IsImportant             *bool           `json:"isImportant"`
+		CreatedAt               string          `json:"createdAt"`
+		UpdatedAt               string          `json:"updatedAt"`
+		CommentReferrerCount    int64           `json:"commentReferrerCount"`
+		AnnotationReferrerCount int64           `json:"annotationReferrerCount,omitempty"`
 	}
 	return json.Marshal(raw{
-		ID:                   e.ID,
-		EventTime:            e.EventTime,
-		Source:               e.Source,
-		Content:              e.Content,
-		Metadata:             e.Metadata,
-		Category:             e.Category,
-		IsImportant:          e.IsImportant,
-		CreatedAt:            e.CreatedAt,
-		UpdatedAt:            e.UpdatedAt,
-		CommentReferrerCount: e.CommentReferrerCount,
+		ID:                      e.ID,
+		EventTime:               e.EventTime,
+		Source:                  e.Source,
+		Content:                 e.Content,
+		Metadata:                e.Metadata,
+		Category:                e.Category,
+		IsImportant:             e.IsImportant,
+		CreatedAt:               e.CreatedAt,
+		UpdatedAt:               e.UpdatedAt,
+		CommentReferrerCount:    e.CommentReferrerCount,
+		AnnotationReferrerCount: e.AnnotationReferrerCount,
 	})
 }
 
 func toListEventJSON(row db.ListEventsRow, aliases map[int64]json.RawMessage) (ListEvent, error) {
-	base := eventJSON{
-		ID:          row.ID,
-		EventTime:   isoFromUnix(row.EventTime),
-		Source:      row.Source,
-		Content:     row.Content,
-		Category:    row.Category,
-		IsImportant: boolFromColumn(row.IsImportant),
-		CreatedAt:   isoFromUnix(row.CreatedAt),
-		UpdatedAt:   isoFromUnix(row.UpdatedAt),
+	event := ListEvent{
+		eventJSON: eventJSON{
+			ID:          row.ID,
+			EventTime:   isoFromUnix(row.EventTime),
+			Source:      row.Source,
+			Content:     row.Content,
+			Category:    row.Category,
+			IsImportant: boolFromColumn(row.IsImportant),
+			CreatedAt:   isoFromUnix(row.CreatedAt),
+			UpdatedAt:   isoFromUnix(row.UpdatedAt),
+		},
+		CommentReferrerCount:    row.CommentReferrerCount,
+		AnnotationReferrerCount: row.AnnotationReferrerCount,
+		unixEventTime:           row.EventTime,
 	}
 	metadata, err := metadataFromColumn(row.Metadata)
 	if err != nil {
-		return ListEvent{eventJSON: base, CommentReferrerCount: row.CommentReferrerCount, unixEventTime: row.EventTime}, err
+		return event, err
 	}
-	base.Metadata = mergeAliases(metadata, aliases)
-	return ListEvent{
-		eventJSON:            base,
-		CommentReferrerCount: row.CommentReferrerCount,
-		unixEventTime:        row.EventTime,
-	}, nil
+	event.Metadata = mergeAliases(metadata, aliases)
+	return event, nil
 }
 
 // mergeAliases 复刻 `{...event.metadata, aliases}`：metadata 为 null 时摊平成 {}，

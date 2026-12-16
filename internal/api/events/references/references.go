@@ -13,6 +13,7 @@ import (
 	"github.com/dev-zapi/weekly-reporter/internal/api/jsparse"
 	"github.com/dev-zapi/weekly-reporter/internal/api/respond"
 	"github.com/dev-zapi/weekly-reporter/internal/db"
+	"github.com/dev-zapi/weekly-reporter/internal/reportannotations"
 )
 
 // Deps 是本域路由的数据依赖。
@@ -59,6 +60,20 @@ type commentReferrer struct {
 	Excerpt     string  `json:"excerpt"`
 }
 
+type annotationReferrer struct {
+	ReportID int64  `json:"reportId"`
+	Audience string `json:"audience"`
+	Number   string `json:"number"`
+	Title    string `json:"title"`
+	ReplyID  *int64 `json:"replyId,omitempty"`
+	Excerpt  string `json:"excerpt"`
+}
+
+type annotationReferrers struct {
+	Count       int                  `json:"count"`
+	Annotations []annotationReferrer `json:"annotations"`
+}
+
 // getHandler 复刻 route.ts：
 //   - 路径 id 走 parseInt：NaN → 400 {error:'Invalid event ID'}（无 code）；
 //   - 目标事件不存在 → 404 {error:'Event not found'}（无 code），即使没人引用它；
@@ -101,6 +116,13 @@ func getHandler(deps Deps) http.HandlerFunc {
 			return
 		}
 
+		annotationRows, err := deps.Queries.ListReportAnnotationReferrers(ctx, id)
+		if err != nil {
+			log.Printf("Error fetching annotation referrers: %v", err)
+			respond.Error(w, http.StatusInternalServerError, "Failed to fetch referrers", "FETCH_REFERRERS_ERROR")
+			return
+		}
+
 		referrers := make([]referrer, 0, len(rows))
 		for _, row := range rows {
 			referrers = append(referrers, referrer{
@@ -125,18 +147,28 @@ func getHandler(deps Deps) http.HandlerFunc {
 			})
 		}
 
+		annotations := make([]annotationReferrer, 0, len(annotationRows))
+		for _, row := range annotationRows {
+			annotations = append(annotations, annotationReferrer{
+				ReportID: row.ReportID, Audience: row.Audience, Number: reportannotations.FormatNumber(row.Number),
+				Title: row.Title, ReplyID: row.ReplyID, Excerpt: toExcerpt(row.Content),
+			})
+		}
+
 		respond.JSON(w, http.StatusOK, struct {
 			Referrers        []referrer `json:"referrers"`
 			CommentReferrers struct {
 				Count    int               `json:"count"`
 				Comments []commentReferrer `json:"comments"`
 			} `json:"commentReferrers"`
+			AnnotationReferrers annotationReferrers `json:"annotationReferrers"`
 		}{
 			Referrers: referrers,
 			CommentReferrers: struct {
 				Count    int               `json:"count"`
 				Comments []commentReferrer `json:"comments"`
 			}{Count: len(comments), Comments: comments},
+			AnnotationReferrers: annotationReferrers{Count: len(annotations), Annotations: annotations},
 		})
 	}
 }

@@ -28,6 +28,15 @@ func (q *Queries) AllocateReportAnnotationNumber(ctx context.Context, arg Alloca
 	return last_number, err
 }
 
+const deleteReportAnnotation = `-- name: DeleteReportAnnotation :exec
+DELETE FROM report_annotations WHERE id = ?
+`
+
+func (q *Queries) DeleteReportAnnotation(ctx context.Context, id int64) error {
+	_, err := q.db.ExecContext(ctx, deleteReportAnnotation, id)
+	return err
+}
+
 const deleteReportAnnotationCountersByReport = `-- name: DeleteReportAnnotationCountersByReport :exec
 DELETE FROM report_annotation_counters WHERE report_id = ?
 `
@@ -35,6 +44,24 @@ DELETE FROM report_annotation_counters WHERE report_id = ?
 func (q *Queries) DeleteReportAnnotationCountersByReport(ctx context.Context, reportID int64) error {
 	_, err := q.db.ExecContext(ctx, deleteReportAnnotationCountersByReport, reportID)
 	return err
+}
+
+const deleteReportAnnotationReply = `-- name: DeleteReportAnnotationReply :execrows
+DELETE FROM report_annotation_entries
+WHERE id = ? AND annotation_id = ? AND kind = 'reply'
+`
+
+type DeleteReportAnnotationReplyParams struct {
+	ID           int64 `json:"id"`
+	AnnotationID int64 `json:"annotation_id"`
+}
+
+func (q *Queries) DeleteReportAnnotationReply(ctx context.Context, arg DeleteReportAnnotationReplyParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteReportAnnotationReply, arg.ID, arg.AnnotationID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const deleteReportAnnotationsByReport = `-- name: DeleteReportAnnotationsByReport :exec
@@ -71,6 +98,30 @@ func (q *Queries) GetReportAnnotation(ctx context.Context, arg GetReportAnnotati
 		&i.Author,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getReportAnnotationEntry = `-- name: GetReportAnnotationEntry :one
+SELECT id, annotation_id, kind, body, author, created_at FROM report_annotation_entries
+WHERE id = ? AND annotation_id = ?
+`
+
+type GetReportAnnotationEntryParams struct {
+	ID           int64 `json:"id"`
+	AnnotationID int64 `json:"annotation_id"`
+}
+
+func (q *Queries) GetReportAnnotationEntry(ctx context.Context, arg GetReportAnnotationEntryParams) (ReportAnnotationEntry, error) {
+	row := q.db.QueryRowContext(ctx, getReportAnnotationEntry, arg.ID, arg.AnnotationID)
+	var i ReportAnnotationEntry
+	err := row.Scan(
+		&i.ID,
+		&i.AnnotationID,
+		&i.Kind,
+		&i.Body,
+		&i.Author,
+		&i.CreatedAt,
 	)
 	return i, err
 }
@@ -115,6 +166,106 @@ func (q *Queries) InsertReportAnnotation(ctx context.Context, arg InsertReportAn
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const insertReportAnnotationEntry = `-- name: InsertReportAnnotationEntry :one
+INSERT INTO report_annotation_entries (annotation_id, kind, body, author, created_at)
+VALUES (?, ?, ?, ?, ?)
+RETURNING id, annotation_id, kind, body, author, created_at
+`
+
+type InsertReportAnnotationEntryParams struct {
+	AnnotationID int64   `json:"annotation_id"`
+	Kind         string  `json:"kind"`
+	Body         *string `json:"body"`
+	Author       string  `json:"author"`
+	CreatedAt    int64   `json:"created_at"`
+}
+
+func (q *Queries) InsertReportAnnotationEntry(ctx context.Context, arg InsertReportAnnotationEntryParams) (ReportAnnotationEntry, error) {
+	row := q.db.QueryRowContext(ctx, insertReportAnnotationEntry,
+		arg.AnnotationID,
+		arg.Kind,
+		arg.Body,
+		arg.Author,
+		arg.CreatedAt,
+	)
+	var i ReportAnnotationEntry
+	err := row.Scan(
+		&i.ID,
+		&i.AnnotationID,
+		&i.Kind,
+		&i.Body,
+		&i.Author,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const insertReportAnnotationReference = `-- name: InsertReportAnnotationReference :exec
+INSERT INTO report_annotation_references (annotation_id, referenced_event_id)
+VALUES (?, ?)
+`
+
+type InsertReportAnnotationReferenceParams struct {
+	AnnotationID      int64 `json:"annotation_id"`
+	ReferencedEventID int64 `json:"referenced_event_id"`
+}
+
+func (q *Queries) InsertReportAnnotationReference(ctx context.Context, arg InsertReportAnnotationReferenceParams) error {
+	_, err := q.db.ExecContext(ctx, insertReportAnnotationReference, arg.AnnotationID, arg.ReferencedEventID)
+	return err
+}
+
+const insertReportAnnotationReplyReference = `-- name: InsertReportAnnotationReplyReference :exec
+INSERT INTO report_annotation_reply_references (reply_id, referenced_event_id)
+VALUES (?, ?)
+`
+
+type InsertReportAnnotationReplyReferenceParams struct {
+	ReplyID           int64 `json:"reply_id"`
+	ReferencedEventID int64 `json:"referenced_event_id"`
+}
+
+func (q *Queries) InsertReportAnnotationReplyReference(ctx context.Context, arg InsertReportAnnotationReplyReferenceParams) error {
+	_, err := q.db.ExecContext(ctx, insertReportAnnotationReplyReference, arg.ReplyID, arg.ReferencedEventID)
+	return err
+}
+
+const listReportAnnotationEntries = `-- name: ListReportAnnotationEntries :many
+SELECT id, annotation_id, kind, body, author, created_at FROM report_annotation_entries
+WHERE annotation_id = ?
+ORDER BY id
+`
+
+func (q *Queries) ListReportAnnotationEntries(ctx context.Context, annotationID int64) ([]ReportAnnotationEntry, error) {
+	rows, err := q.db.QueryContext(ctx, listReportAnnotationEntries, annotationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ReportAnnotationEntry{}
+	for rows.Next() {
+		var i ReportAnnotationEntry
+		if err := rows.Scan(
+			&i.ID,
+			&i.AnnotationID,
+			&i.Kind,
+			&i.Body,
+			&i.Author,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listReportAnnotations = `-- name: ListReportAnnotations :many
@@ -175,4 +326,35 @@ type TransferReportAnnotationScopeParams struct {
 func (q *Queries) TransferReportAnnotationScope(ctx context.Context, arg TransferReportAnnotationScopeParams) error {
 	_, err := q.db.ExecContext(ctx, transferReportAnnotationScope, arg.ToVariantID, arg.FromVariantID)
 	return err
+}
+
+const updateReportAnnotationThread = `-- name: UpdateReportAnnotationThread :one
+UPDATE report_annotations
+SET status = ?, updated_at = ?, revision = revision + 1
+WHERE id = ?
+RETURNING id, variant_id, number, body, anchor, status, revision, author, created_at, updated_at
+`
+
+type UpdateReportAnnotationThreadParams struct {
+	Status    string `json:"status"`
+	UpdatedAt int64  `json:"updated_at"`
+	ID        int64  `json:"id"`
+}
+
+func (q *Queries) UpdateReportAnnotationThread(ctx context.Context, arg UpdateReportAnnotationThreadParams) (ReportAnnotation, error) {
+	row := q.db.QueryRowContext(ctx, updateReportAnnotationThread, arg.Status, arg.UpdatedAt, arg.ID)
+	var i ReportAnnotation
+	err := row.Scan(
+		&i.ID,
+		&i.VariantID,
+		&i.Number,
+		&i.Body,
+		&i.Anchor,
+		&i.Status,
+		&i.Revision,
+		&i.Author,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
 }
