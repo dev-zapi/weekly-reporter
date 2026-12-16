@@ -2,6 +2,33 @@
 -- 来源：drizzle/ 41 条迁移按 meta/_journal.json 顺序应用到空库后的最终态。
 -- sqlc 只能解析最终态建表语句；语料新增迁移后跑 make schema 重生成。
 
+CREATE TABLE agent_sessions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    instructions TEXT NOT NULL,
+    version INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE agent_turns (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id INTEGER NOT NULL REFERENCES agent_sessions(id) ON DELETE CASCADE,
+    sequence INTEGER NOT NULL,
+    client_submission_id TEXT NOT NULL,
+    message TEXT NOT NULL,
+    time_zone TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('running', 'completed', 'aborted', 'failed')),
+    protocol TEXT NOT NULL,
+    model TEXT NOT NULL,
+    steps_json TEXT NOT NULL DEFAULT '[]',
+    error_message TEXT,
+    created_at INTEGER NOT NULL,
+    finished_at INTEGER,
+    UNIQUE (session_id, sequence),
+    UNIQUE (session_id, client_submission_id)
+);
+
 CREATE TABLE "ai_config" (
 	"id" integer PRIMARY KEY AUTOINCREMENT NOT NULL,
 	"protocol" text DEFAULT 'openai-compatible' NOT NULL,
@@ -300,6 +327,8 @@ CREATE TABLE "templates" (
 	"created_at" integer NOT NULL,
 	"updated_at" integer NOT NULL
 );
+
+CREATE UNIQUE INDEX agent_turns_active_session ON agent_turns(session_id) WHERE status = 'running';
 
 CREATE UNIQUE INDEX "ai_styles_key_unique" ON "ai_styles" ("key");
 

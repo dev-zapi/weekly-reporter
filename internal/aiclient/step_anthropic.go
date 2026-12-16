@@ -167,6 +167,9 @@ func (p *anthropicStepProvider) extendMessages(req StepRequest) error {
 		p.started = true
 		for _, message := range req.Messages {
 			p.messages = append(p.messages, anthropicTranscriptMessage(message))
+			if len(message.FunctionOutputs) > 0 {
+				p.messages = append(p.messages, anthropicToolOutputs(message.FunctionOutputs))
+			}
 		}
 		return nil
 	}
@@ -178,8 +181,13 @@ func (p *anthropicStepProvider) extendMessages(req StepRequest) error {
 		p.messages = append(p.messages, p.assistant.ToParam())
 		p.assistant = nil
 	}
-	blocks := make([]anthropic.BetaContentBlockParamUnion, 0, len(req.FunctionOutputs))
-	for _, output := range req.FunctionOutputs {
+	p.messages = append(p.messages, anthropicToolOutputs(req.FunctionOutputs))
+	return nil
+}
+
+func anthropicToolOutputs(outputs []FunctionOutputItem) anthropic.BetaMessageParam {
+	blocks := make([]anthropic.BetaContentBlockParamUnion, 0, len(outputs))
+	for _, output := range outputs {
 		// 与 @ai-sdk/anthropic 同形：content 是纯字符串、is_error 省略（false）。
 		blocks = append(blocks, param.Override[anthropic.BetaContentBlockParamUnion](json.RawMessage(jsonString(map[string]any{
 			"type":        "tool_result",
@@ -187,8 +195,7 @@ func (p *anthropicStepProvider) extendMessages(req StepRequest) error {
 			"content":     output.Output,
 		}))))
 	}
-	p.messages = append(p.messages, anthropic.NewBetaUserMessage(blocks...))
-	return nil
+	return anthropic.NewBetaUserMessage(blocks...)
 }
 
 // buildRequest 组装本步的 anthropic 请求。
@@ -225,7 +232,7 @@ func (p *anthropicStepProvider) buildRequest(ctx context.Context, req StepReques
 	// 该版本 SDK 的参数结构对齐 2026-10-21 API，已不暴露 temperature；ADR-0027
 	// 要求用 2023-06-01 保留采样参数，因此这里在序列化后的 body 上补写。
 	var samplingOptions []option.RequestOption
-	if !capabilities.rejectsSamplingParameters {
+	if !req.OmitTemperature && !capabilities.rejectsSamplingParameters {
 		if value, isNull := temperatureJSON(req.Temperature); isNull {
 			// JSON.stringify(NaN) === null
 			samplingOptions = append(samplingOptions, option.WithJSONSet("temperature", nil))
@@ -273,14 +280,21 @@ func (p *anthropicStepProvider) buildRequest(ctx context.Context, req StepReques
 	return params, opts, nil
 }
 
-// anthropicTranscriptMessage 把一条纯文本 transcript 消息转成 anthropic 参数形态。
 func anthropicTranscriptMessage(message TranscriptMessage) anthropic.BetaMessageParam {
-	if message.Role == "assistant" {
-		return anthropic.BetaMessageParam{OfAssistant: &anthropic.BetaAssistantMessageParam{
-			Content: []anthropic.BetaContentBlockParamUnion{anthropic.NewBetaTextBlock(message.Text)},
-		}}
+	if message.Role != "assistant" {
+		return anthropic.NewBetaUserMessage(anthropic.NewBetaTextBlock(message.Text))
 	}
-	return anthropic.NewBetaUserMessage(anthropic.NewBetaTextBlock(message.Text))
+	var content []anthropic.BetaContentBlockParamUnion
+	if message.Text != "" || len(message.ToolCalls) == 0 {
+		content = append(content, anthropic.NewBetaTextBlock(message.Text))
+	}
+	for _, call := range message.ToolCalls {
+		content = append(content, param.Override[anthropic.BetaContentBlockParamUnion](json.RawMessage(jsonString(map[string]any{
+			"type": "tool_use", "id": call.ID, "name": call.Name,
+			"input": json.RawMessage(inputOrEmptyObject(call.Input)),
+		}))))
+	}
+	return anthropic.BetaMessageParam{OfAssistant: &anthropic.BetaAssistantMessageParam{Content: content}}
 }
 
 // inputOrEmptyObject 复刻 AI SDK 对空 tool input 的兜底（"" → "{}"）。

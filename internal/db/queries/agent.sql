@@ -1,0 +1,55 @@
+-- name: CreateAgentSession :one
+INSERT INTO agent_sessions (title, instructions, created_at, updated_at)
+VALUES (sqlc.arg(title), sqlc.arg(instructions), sqlc.arg(created_at), sqlc.arg(created_at))
+RETURNING *;
+
+-- name: GetAgentSession :one
+SELECT * FROM agent_sessions WHERE id = ?;
+
+-- name: ListAgentSessions :many
+SELECT * FROM agent_sessions
+WHERE (sqlc.arg(before_id) = 0 OR id < sqlc.arg(before_id))
+ORDER BY id DESC
+LIMIT sqlc.arg(page_size);
+
+-- name: AdvanceAgentSession :one
+UPDATE agent_sessions
+SET version = version + 1, updated_at = sqlc.arg(updated_at),
+    title = CASE WHEN version = 0 THEN sqlc.arg(title) ELSE title END
+WHERE id = sqlc.arg(id)
+RETURNING *;
+
+-- name: CreateAgentTurn :one
+INSERT INTO agent_turns (
+    session_id, sequence, client_submission_id, message, time_zone, status, protocol, model, created_at
+) VALUES (?, ?, ?, ?, ?, 'running', ?, ?, ?)
+RETURNING *;
+
+-- name: GetAgentTurn :one
+SELECT * FROM agent_turns WHERE session_id = ? AND id = ?;
+
+-- name: GetAgentTurnBySubmission :one
+SELECT * FROM agent_turns WHERE session_id = ? AND client_submission_id = ?;
+
+-- name: HasActiveAgentTurn :one
+SELECT CAST(EXISTS(SELECT 1 FROM agent_turns WHERE session_id = ? AND status = 'running') AS INTEGER);
+
+-- name: ListAgentTurns :many
+SELECT * FROM agent_turns
+WHERE session_id = sqlc.arg(session_id)
+  AND (sqlc.arg(before_sequence) = 0 OR sequence < sqlc.arg(before_sequence))
+ORDER BY sequence DESC
+LIMIT sqlc.arg(page_size);
+
+-- name: SaveAgentTurnSteps :exec
+UPDATE agent_turns SET steps_json = ? WHERE id = ? AND status = 'running';
+
+-- name: FinishAgentTurn :exec
+UPDATE agent_turns
+SET steps_json = ?, status = ?, error_message = ?, finished_at = ?
+WHERE id = ? AND status = 'running';
+
+-- name: RecoverAgentTurns :exec
+UPDATE agent_turns
+SET status = 'aborted', error_message = 'The server restarted before this turn finished.', finished_at = ?
+WHERE status = 'running';

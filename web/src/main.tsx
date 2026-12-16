@@ -22,6 +22,7 @@ import { SyncAllSourcesProvider } from '@/components/SyncAllSources'
 import { AuthGate } from '@/components/AuthGate'
 import LoginPage from '@/app/login/page'
 import TimelinePage from '@/app/page'
+import AgentWorkspace from '@/app/agent/page'
 import NewReportPage from '@/app/new/page'
 import EditReportPage from '@/app/edit/[id]/page'
 import PlansPage from '@/app/plans/page'
@@ -81,6 +82,7 @@ function Root({ authEnabled }: { authEnabled: boolean }) {
       element: <AppLayout authEnabled={authEnabled} />,
       children: [
         { path: '/', element: <TimelinePage /> },
+        { path: '/agent/:sessionId?', element: <AgentWorkspace /> },
         { path: '/new', element: <NewReportPage /> },
         { path: '/edit/:id', element: <EditReportPage /> },
         { path: '/plans', element: <PlansPage /> },

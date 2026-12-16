@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	agentapi "github.com/dev-zapi/weekly-reporter/internal/api/agent"
 	aiapi "github.com/dev-zapi/weekly-reporter/internal/api/ai"
 	auditapi "github.com/dev-zapi/weekly-reporter/internal/api/audit"
 	authapi "github.com/dev-zapi/weekly-reporter/internal/api/auth"
@@ -105,6 +106,7 @@ func NewRouter(opts Options) http.Handler {
 		// query-snapshots 五条写路由（引擎在 internal/engine）。静态段 preview /
 		// search 与更长的 generation-sessions 子路由都由 chi 原生优先匹配。
 		reportsapi.Mount(r, reportsapi.Deps{Queries: opts.Queries, NewStepProvider: opts.EngineProvider})
+		agentapi.Mount(r, opts.Queries, opts.EngineProvider)
 		// B6 的 e2e 造数面：POST/DELETE /e2e/fixtures（ADR-0029 原样移植）。它由
 		// E2E_FIXTURES=1 门控，auth/审计照常走上面 /api 的中间件链。同批其余 B6
 		// 路由（reports 与生成引擎）由另几张票注册。

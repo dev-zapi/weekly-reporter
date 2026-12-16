@@ -30,6 +30,7 @@ const PRIMARY_NAV = [
   { href: '/', label: 'Timeline', icon: Clock },
   { href: '/plans', label: 'Plans', icon: CalendarCheck },
   { href: '/reports', label: 'Reports', icon: FileText },
+  { href: '/agent', label: 'Agent', icon: MessageSquare },
 ] as const
 
 const LIBRARY_NAV = [

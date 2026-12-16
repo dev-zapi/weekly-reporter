@@ -8,6 +8,31 @@ import (
 	"encoding/json"
 )
 
+type AgentSession struct {
+	ID           int64  `json:"id"`
+	Title        string `json:"title"`
+	Instructions string `json:"instructions"`
+	Version      int64  `json:"version"`
+	CreatedAt    int64  `json:"created_at"`
+	UpdatedAt    int64  `json:"updated_at"`
+}
+
+type AgentTurn struct {
+	ID                 int64   `json:"id"`
+	SessionID          int64   `json:"session_id"`
+	Sequence           int64   `json:"sequence"`
+	ClientSubmissionID string  `json:"client_submission_id"`
+	Message            string  `json:"message"`
+	TimeZone           string  `json:"time_zone"`
+	Status             string  `json:"status"`
+	Protocol           string  `json:"protocol"`
+	Model              string  `json:"model"`
+	StepsJson          string  `json:"steps_json"`
+	ErrorMessage       *string `json:"error_message"`
+	CreatedAt          int64   `json:"created_at"`
+	FinishedAt         *int64  `json:"finished_at"`
+}
+
 type AiConfig struct {
 	ID                int64            `json:"id"`
 	Protocol          string           `json:"protocol"`

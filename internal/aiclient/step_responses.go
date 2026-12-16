@@ -71,7 +71,7 @@ func (p *responsesStepProvider) RunStep(ctx context.Context, req StepRequest, em
 			return next(r)
 		}),
 	}, traceRequestOptions(ctx)...)
-	if _, isNull := temperatureJSON(req.Temperature); isNull && !isOpenAIReasoningModel(p.cfg.Model) {
+	if _, isNull := temperatureJSON(req.Temperature); isNull && !req.OmitTemperature && !isOpenAIReasoningModel(p.cfg.Model) {
 		// JSON.stringify(NaN) === null：保持与 AI SDK 相同的 body 形状。
 		options = append(options, option.WithJSONSet("temperature", nil))
 	}
@@ -242,7 +242,7 @@ func (p *responsesStepProvider) buildRequest(req StepRequest) (responses.Respons
 	}
 	reasoning := isOpenAIReasoningModel(p.cfg.Model)
 	if !reasoning {
-		if value, isNull := temperatureJSON(req.Temperature); !isNull {
+		if value, isNull := temperatureJSON(req.Temperature); !isNull && !req.OmitTemperature {
 			body.Temperature = param.NewOpt(value.(float64))
 		}
 	}
@@ -330,7 +330,19 @@ func (p *responsesStepProvider) baseInputItems(req StepRequest) []json.RawMessag
 		})))
 	}
 	for _, message := range req.Messages {
-		items = append(items, responsesMessageRaw(message))
+		if message.Text != "" || len(message.ToolCalls) == 0 {
+			items = append(items, responsesMessageRaw(message))
+		}
+		for _, call := range message.ToolCalls {
+			items = append(items, json.RawMessage(jsonString(map[string]any{
+				"type": "function_call", "call_id": call.ID, "name": call.Name, "arguments": inputOrEmptyObject(call.Input),
+			})))
+		}
+		for _, output := range message.FunctionOutputs {
+			items = append(items, json.RawMessage(jsonString(map[string]any{
+				"type": "function_call_output", "call_id": output.CallID, "output": output.Output,
+			})))
+		}
 	}
 	return items
 }

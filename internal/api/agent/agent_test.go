@@ -1,0 +1,109 @@
+package agent_test
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/dev-zapi/weekly-reporter/internal/aiclient"
+	"github.com/dev-zapi/weekly-reporter/internal/api"
+	"github.com/dev-zapi/weekly-reporter/internal/auth"
+	"github.com/dev-zapi/weekly-reporter/internal/db"
+	"github.com/dev-zapi/weekly-reporter/internal/db/dbtest"
+)
+
+type waitingModel struct{ started chan<- struct{} }
+
+func (model waitingModel) RunStep(ctx context.Context, _ aiclient.StepRequest, emit func(aiclient.Event) error) (*aiclient.StepResult, error) {
+	if err := emit(aiclient.Event{Kind: aiclient.EventTextDelta, Text: "Partial response."}); err != nil {
+		return nil, err
+	}
+	model.started <- struct{}{}
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestAgentTurnAdmissionReplayAndStop(t *testing.T) {
+	started := make(chan struct{}, 1)
+	router := api.NewRouter(api.Options{
+		Auth: auth.Options{Disabled: true}, Queries: db.New(dbtest.New(t)),
+		EngineProvider: func(aiclient.Config, []aiclient.Tool, ...aiclient.StepOption) aiclient.StepProvider {
+			return waitingModel{started: started}
+		},
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	request := func(method, path, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequestWithContext(ctx, method, path, strings.NewReader(body))
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+
+	config := request(http.MethodPut, "/api/settings/ai", `{"model":"scripted","protocol":"openai-compatible","apiUrl":"http://127.0.0.1/v1","apiKey":"scripted"}`)
+	if config.Code != http.StatusOK {
+		t.Fatalf("configure model: %d %s", config.Code, config.Body)
+	}
+	created := request(http.MethodPost, "/api/agent/sessions", "")
+	var session struct {
+		ID      int64 `json:"id"`
+		Version int64 `json:"version"`
+	}
+	if err := json.Unmarshal(created.Body.Bytes(), &session); err != nil || created.Code != http.StatusCreated || session.ID < 1 || session.Version != 0 {
+		t.Fatalf("create session: %d %s, %v", created.Code, created.Body, err)
+	}
+	sessionPath := "/api/agent/sessions/" + strconv.FormatInt(session.ID, 10)
+	turnsPath := sessionPath + "/turns"
+	submission := `{"message":"Yesterday’s work","timeZone":"America/New_York","expectedSessionVersion":0,"clientSubmissionId":"first"}`
+
+	first := make(chan *httptest.ResponseRecorder, 1)
+	go func() { first <- request(http.MethodPost, turnsPath, submission) }()
+	select {
+	case <-started:
+	case res := <-first:
+		t.Fatalf("turn exited before the model started: %d %s", res.Code, res.Body)
+	case <-ctx.Done():
+		t.Fatal("turn did not start")
+	}
+
+	replayed := request(http.MethodPost, turnsPath, submission)
+	var turn struct {
+		ID     int64  `json:"id"`
+		Status string `json:"status"`
+	}
+	if err := json.Unmarshal(replayed.Body.Bytes(), &turn); err != nil || replayed.Code != http.StatusOK || turn.ID < 1 || turn.Status != "running" {
+		t.Fatalf("replay while running: %d %s, %v", replayed.Code, replayed.Body, err)
+	}
+	changed := request(http.MethodPost, turnsPath, strings.Replace(submission, "Yesterday’s work", "Different message", 1))
+	if changed.Code != http.StatusConflict {
+		t.Fatalf("changed replay: %d %s", changed.Code, changed.Body)
+	}
+	another := request(http.MethodPost, turnsPath, `{"message":"A second turn","timeZone":"America/New_York","expectedSessionVersion":1,"clientSubmissionId":"second"}`)
+	if another.Code != http.StatusConflict {
+		t.Fatalf("parallel submission: %d %s", another.Code, another.Body)
+	}
+
+	turnPath := turnsPath + "/" + strconv.FormatInt(turn.ID, 10)
+	stopped := request(http.MethodPost, turnPath+"/stop", "")
+	if stopped.Code != http.StatusOK {
+		t.Fatalf("stop: %d %s", stopped.Code, stopped.Body)
+	}
+	select {
+	case res := <-first:
+		if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"status":"aborted"`) {
+			t.Fatalf("finish: %d %s", res.Code, res.Body)
+		}
+	case <-ctx.Done():
+		t.Fatal("turn did not stop")
+	}
+	persisted := request(http.MethodGet, turnPath, "")
+	if persisted.Code != http.StatusOK || !strings.Contains(persisted.Body.String(), "Partial response.") ||
+		!strings.Contains(persisted.Body.String(), `"status":"aborted"`) {
+		t.Fatalf("load stopped turn: %d %s", persisted.Code, persisted.Body)
+	}
+}

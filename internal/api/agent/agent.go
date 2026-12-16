@@ -1,0 +1,186 @@
+package agent
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"io"
+	"log"
+	"net/http"
+	"strconv"
+
+	"github.com/go-chi/chi/v5"
+
+	systemagent "github.com/dev-zapi/weekly-reporter/internal/agent"
+	"github.com/dev-zapi/weekly-reporter/internal/api/respond"
+	"github.com/dev-zapi/weekly-reporter/internal/auth"
+	"github.com/dev-zapi/weekly-reporter/internal/db"
+	"github.com/dev-zapi/weekly-reporter/internal/engine"
+)
+
+func Mount(r chi.Router, queries *db.Queries, provider engine.ProviderFactory) {
+	h := handlers{service: systemagent.New(queries, provider)}
+	r.Group(func(r chi.Router) {
+		r.Use(workspaceAuth)
+		r.Get("/agent/sessions", h.list)
+		r.Post("/agent/sessions", h.create)
+		r.Get("/agent/sessions/{sessionID}", h.history)
+		r.Post("/agent/sessions/{sessionID}/turns", h.submit)
+		r.Get("/agent/sessions/{sessionID}/turns/{turnID}", h.turn)
+		r.Post("/agent/sessions/{sessionID}/turns/{turnID}/stop", h.stop)
+	})
+}
+
+type handlers struct {
+	service *systemagent.Service
+}
+
+func workspaceAuth(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		identity, ok := auth.ResultFromContext(r.Context())
+		if !ok {
+			respond.Error(w, http.StatusUnauthorized, "Unauthorized", "UNAUTHORIZED")
+			return
+		}
+		if identity.Mode == auth.ModePAT {
+			respond.Error(w, http.StatusForbidden, "Agent sessions are available in the workspace.", "AGENT_WORKSPACE_REQUIRED")
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (h handlers) list(w http.ResponseWriter, r *http.Request) {
+	before, ok := beforeCursor(w, r)
+	if !ok {
+		return
+	}
+	page, err := h.service.Sessions(r.Context(), before)
+	writeJSON(w, http.StatusOK, page, err)
+}
+
+func (h handlers) create(w http.ResponseWriter, r *http.Request) {
+	session, err := h.service.CreateSession(r.Context())
+	writeJSON(w, http.StatusCreated, session, err)
+}
+
+func (h handlers) history(w http.ResponseWriter, r *http.Request) {
+	sessionID, ok := pathID(w, r, "sessionID")
+	if !ok {
+		return
+	}
+	before, ok := beforeCursor(w, r)
+	if !ok {
+		return
+	}
+	history, err := h.service.History(r.Context(), sessionID, before)
+	writeJSON(w, http.StatusOK, history, err)
+}
+
+func (h handlers) submit(w http.ResponseWriter, r *http.Request) {
+	sessionID, ok := pathID(w, r, "sessionID")
+	if !ok {
+		return
+	}
+	var submission systemagent.Submission
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 96_000))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&submission); err != nil || !errors.Is(decoder.Decode(new(any)), io.EOF) {
+		respond.Error(w, http.StatusBadRequest, "Invalid Agent turn request.", "INVALID_AGENT_INPUT")
+		return
+	}
+	prepared, err := h.service.PrepareTurn(r.Context(), sessionID, submission)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	if prepared.Replay {
+		respond.JSON(w, http.StatusOK, prepared.Turn)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/x-ndjson")
+	w.Header().Set("X-Accel-Buffering", "no")
+	stream := json.NewEncoder(w)
+	stream.SetEscapeHTML(false)
+	controller := http.NewResponseController(w)
+	h.service.RunTurn(prepared, func(event systemagent.StreamEvent) error {
+		if err := stream.Encode(event); err != nil {
+			return err
+		}
+		return controller.Flush()
+	})
+}
+
+func (h handlers) turn(w http.ResponseWriter, r *http.Request) {
+	sessionID, ok := pathID(w, r, "sessionID")
+	if !ok {
+		return
+	}
+	turnID, ok := pathID(w, r, "turnID")
+	if !ok {
+		return
+	}
+	turn, err := h.service.Turn(r.Context(), sessionID, turnID)
+	writeJSON(w, http.StatusOK, turn, err)
+}
+
+func (h handlers) stop(w http.ResponseWriter, r *http.Request) {
+	sessionID, ok := pathID(w, r, "sessionID")
+	if !ok {
+		return
+	}
+	turnID, ok := pathID(w, r, "turnID")
+	if !ok {
+		return
+	}
+	turn, err := h.service.Stop(r.Context(), sessionID, turnID)
+	writeJSON(w, http.StatusOK, turn, err)
+}
+
+func pathID(w http.ResponseWriter, r *http.Request, parameter string) (int64, bool) {
+	id, err := strconv.ParseInt(chi.URLParam(r, parameter), 10, 64)
+	if err != nil || id < 1 {
+		respond.Error(w, http.StatusNotFound, "Agent session or turn not found.", "AGENT_NOT_FOUND")
+		return 0, false
+	}
+	return id, true
+}
+
+func beforeCursor(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	value := r.URL.Query().Get("before")
+	if value == "" {
+		return 0, true
+	}
+	id, err := strconv.ParseInt(value, 10, 64)
+	if err != nil || id < 1 {
+		respond.Error(w, http.StatusBadRequest, "Invalid Agent history cursor.", "INVALID_AGENT_CURSOR")
+		return 0, false
+	}
+	return id, true
+}
+
+func writeJSON(w http.ResponseWriter, status int, data any, err error) {
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	respond.JSON(w, status, data)
+}
+
+func writeError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		respond.Error(w, http.StatusNotFound, "Agent session or turn not found.", "AGENT_NOT_FOUND")
+	case errors.Is(err, systemagent.ErrSubmissionConflict), errors.Is(err, systemagent.ErrConflict):
+		respond.Error(w, http.StatusConflict, err.Error(), "AGENT_CONFLICT")
+	case errors.Is(err, systemagent.ErrInvalidInput):
+		respond.Error(w, http.StatusBadRequest, err.Error(), "INVALID_AGENT_INPUT")
+	case errors.Is(err, systemagent.ErrModelMissing):
+		respond.Error(w, http.StatusConflict, err.Error(), "AGENT_MODEL_REQUIRED")
+	default:
+		log.Printf("Agent API failed: %v", err)
+		respond.Error(w, http.StatusInternalServerError, "Could not load or save the Agent session.", "AGENT_ERROR")
+	}
+}

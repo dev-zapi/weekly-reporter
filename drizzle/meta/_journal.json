@@ -288,6 +288,13 @@
       "when": 1793609809825,
       "tag": "0040_nappy_vin_gonzales",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "6",
+      "when": 1797411602000,
+      "tag": "0043_system_agent_sessions",
+      "breakpoints": true
     }
   ]
 }

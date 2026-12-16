@@ -1,0 +1,98 @@
+import { apiFetch, traceSuffix } from '@/lib/api-client'
+import type { GenerationStreamEvent } from '@/lib/generation/stream'
+
+export type Session = { id: number; title: string; version: number }
+export type SessionPage = { sessions: Session[]; before?: number }
+type Cursor = { id: number; eventTime: number }
+
+export type ReadReceipt = {
+  operation: 'events.list'
+  source: 'Timeline'
+  query: {
+    startDate: string
+    endDate: string
+    windowStart: string
+    windowEndExclusive: string
+    timeZone: string
+    relativeRange?: string
+    source?: string
+    limit: number
+    cursor?: Cursor
+  }
+  events: { id: number; eventTime: string; source: string; content: string; truncated?: boolean }[]
+  nextCursor: Cursor | null
+  hasMore: boolean
+}
+
+export type Turn = {
+  id: number
+  sequence: number
+  clientSubmissionId: string
+  message: string
+  timeZone: string
+  status: 'running' | 'completed' | 'aborted' | 'failed'
+  model: string
+  error?: string
+  steps: { text?: string; tools?: { receipt?: ReadReceipt; error?: string }[] }[]
+}
+
+export type History = { session: Session; turns: Turn[]; before?: number }
+export type Submission = {
+  message: string
+  timeZone: string
+  expectedSessionVersion: number
+  clientSubmissionId: string
+}
+
+export type StreamEvent =
+  | Exclude<GenerationStreamEvent, { type: 'tool-result' }>
+  | (Extract<GenerationStreamEvent, { type: 'tool-result' }> & { receipt?: ReadReceipt })
+
+export async function sessionResponse(path = '', init?: RequestInit): Promise<Response> {
+  const response = await apiFetch(`/api/agent/sessions${path}`, init)
+  if (!response.ok) {
+    const { error } = await response.json().catch(() => ({}))
+    throw new SessionRequestError((error || 'Could not load the Agent session.') + traceSuffix(response), response.status)
+  }
+  return response
+}
+
+export class SessionRequestError extends Error {
+  readonly status: number
+
+  constructor(message: string, status: number) {
+    super(message)
+    this.status = status
+  }
+}
+
+export async function sessionJSON<T>(path = '', init?: RequestInit): Promise<T> {
+  const response = await sessionResponse(path, init)
+  return response.json() as Promise<T>
+}
+
+export async function readTurnStream(response: Response, onEvent: (event: StreamEvent) => void) {
+  if (!response.body) throw new Error('The Agent returned an empty stream.')
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
+  let buffer = ''
+  let finished = false
+  const handleLine = (line: string) => {
+    if (!line.trim()) return
+    const event = JSON.parse(line) as StreamEvent
+    if (event.type === 'error' || event.type === 'finish') finished = true
+    onEvent(event)
+  }
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      const lines = (buffer + value).split('\n')
+      buffer = lines.pop() ?? ''
+      for (const line of lines) handleLine(line)
+    }
+    handleLine(buffer)
+  } finally {
+    reader.releaseLock()
+  }
+  if (!finished) throw new Error('The Agent connection ended before the turn finished.')
+}

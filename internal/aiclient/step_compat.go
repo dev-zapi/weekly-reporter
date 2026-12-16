@@ -76,28 +76,9 @@ func (p *compatStepProvider) RunStep(ctx context.Context, req StepRequest, emit 
 		}
 	}
 
-	// 把本步的 assistant 消息（文本 + tool_calls）写回历史，供下一步回放。
-	assistant := map[string]any{"role": "assistant"}
-	if text.Len() > 0 || len(result.ToolCalls) == 0 {
-		assistant["content"] = text.String()
-	} else {
-		assistant["content"] = nil
-	}
-	if len(result.ToolCalls) > 0 {
-		calls := make([]map[string]any, 0, len(result.ToolCalls))
-		for _, call := range result.ToolCalls {
-			calls = append(calls, map[string]any{
-				"id":   call.ID,
-				"type": "function",
-				"function": map[string]any{
-					"name":      call.Name,
-					"arguments": call.Input,
-				},
-			})
-		}
-		assistant["tool_calls"] = calls
-	}
-	p.messages = append(p.messages, assistant)
+	p.messages = append(p.messages, compatMessage(TranscriptMessage{
+		Role: "assistant", Text: text.String(), ToolCalls: result.ToolCalls,
+	}))
 	return result, nil
 }
 
@@ -109,12 +90,36 @@ func (p *compatStepProvider) extendMessages(req StepRequest) {
 			p.messages = append(p.messages, map[string]any{"role": openaiSystemRole(p.cfg.Model), "content": req.System})
 		}
 		for _, message := range req.Messages {
-			p.messages = append(p.messages, map[string]any{"role": message.Role, "content": message.Text})
+			p.messages = append(p.messages, compatMessage(message))
+			p.appendOutputs(message.FunctionOutputs)
 		}
 		return
 	}
 	// 续轮：assistant(tool_calls) 已在上一步末尾追加；这里补 tool 结果消息。
-	for _, output := range req.FunctionOutputs {
+	p.appendOutputs(req.FunctionOutputs)
+}
+
+func compatMessage(message TranscriptMessage) map[string]any {
+	result := map[string]any{"role": message.Role, "content": message.Text}
+	if len(message.ToolCalls) == 0 {
+		return result
+	}
+	if message.Text == "" {
+		result["content"] = nil
+	}
+	calls := make([]map[string]any, 0, len(message.ToolCalls))
+	for _, call := range message.ToolCalls {
+		calls = append(calls, map[string]any{
+			"id": call.ID, "type": "function",
+			"function": map[string]any{"name": call.Name, "arguments": call.Input},
+		})
+	}
+	result["tool_calls"] = calls
+	return result
+}
+
+func (p *compatStepProvider) appendOutputs(outputs []FunctionOutputItem) {
+	for _, output := range outputs {
 		p.messages = append(p.messages, map[string]any{
 			"role":         "tool",
 			"tool_call_id": output.CallID,
@@ -144,7 +149,9 @@ func (p *compatStepProvider) buildRequest(req StepRequest) (map[string]any, erro
 		if req.MaxOutputTokens > 0 {
 			body["max_tokens"] = req.MaxOutputTokens
 		}
-		setTemperature(body, req.Temperature)
+		if !req.OmitTemperature {
+			setTemperature(body, req.Temperature)
+		}
 	}
 
 	if len(p.tools) > 0 {
