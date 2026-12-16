@@ -16,26 +16,28 @@ import (
 
 // ReportJSON 是 reports 行的响应形状。
 type ReportJSON struct {
-	ID              int64   `json:"id"`
-	Title           string  `json:"title"`
-	Content         string  `json:"content"`
-	WeekStart       string  `json:"weekStart"`
-	WeekEnd         string  `json:"weekEnd"`
-	AiStyleOverride *string `json:"aiStyleOverride"`
-	CreatedAt       string  `json:"createdAt"`
-	UpdatedAt       string  `json:"updatedAt"`
+	ID                  int64   `json:"id"`
+	Title               string  `json:"title"`
+	Content             string  `json:"content"`
+	WeekStart           string  `json:"weekStart"`
+	WeekEnd             string  `json:"weekEnd"`
+	AiStyleOverride     *string `json:"aiStyleOverride"`
+	LegacyFinalRevision int64   `json:"-"`
+	CreatedAt           string  `json:"createdAt"`
+	UpdatedAt           string  `json:"updatedAt"`
 }
 
 func ReportToJSON(row db.Report) ReportJSON {
 	return ReportJSON{
-		ID:              row.ID,
-		Title:           row.Title,
-		Content:         row.Content,
-		WeekStart:       row.WeekStart,
-		WeekEnd:         row.WeekEnd,
-		AiStyleOverride: row.AiStyleOverride,
-		CreatedAt:       jsdate.ISOStringFromUnix(row.CreatedAt),
-		UpdatedAt:       jsdate.ISOStringFromUnix(row.UpdatedAt),
+		ID:                  row.ID,
+		Title:               row.Title,
+		Content:             row.Content,
+		WeekStart:           row.WeekStart,
+		WeekEnd:             row.WeekEnd,
+		AiStyleOverride:     row.AiStyleOverride,
+		LegacyFinalRevision: row.LegacyFinalRevision,
+		CreatedAt:           jsdate.ISOStringFromUnix(row.CreatedAt),
+		UpdatedAt:           jsdate.ISOStringFromUnix(row.UpdatedAt),
 	}
 }
 
@@ -50,6 +52,7 @@ type VariantJSON struct {
 	SourceDraft               string          `json:"sourceDraft"`
 	FinalContent              *string         `json:"finalContent"`
 	FinalStatus               string          `json:"finalStatus"`
+	FinalRevision             int64           `json:"finalRevision"`
 	TemplateID                *string         `json:"templateId"`
 	TemplateName              *string         `json:"templateName"`
 	TemplateContent           *string         `json:"templateContent"`
@@ -71,6 +74,7 @@ func VariantsToJSON(rows []db.ListReportVariantsForReportRoutesRow) []VariantJSO
 			SourceDraft:               row.SourceDraft,
 			FinalContent:              row.FinalContent,
 			FinalStatus:               row.FinalStatus,
+			FinalRevision:             row.FinalRevision,
 			TemplateID:                row.TemplateID,
 			TemplateName:              row.TemplateName,
 			TemplateContent:           row.TemplateContent,

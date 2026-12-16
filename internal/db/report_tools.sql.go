@@ -66,7 +66,7 @@ func (q *Queries) GetReportForQueryTools(ctx context.Context, id int64) (GetRepo
 }
 
 const getReportVariantForQueryTools = `-- name: GetReportVariantForQueryTools :one
-SELECT id, report_id, variant, source_draft, final_content, final_status, template_id, template_name, template_content, ai_style, source_revision, created_at, updated_at, accepted_proposal_id, structure_completeness_rule FROM report_variants WHERE report_id = ? AND variant = ? LIMIT 1
+SELECT id, report_id, variant, source_draft, final_content, final_status, template_id, template_name, template_content, ai_style, source_revision, created_at, updated_at, accepted_proposal_id, structure_completeness_rule, final_revision FROM report_variants WHERE report_id = ? AND variant = ? LIMIT 1
 `
 
 type GetReportVariantForQueryToolsParams struct {
@@ -93,6 +93,7 @@ func (q *Queries) GetReportVariantForQueryTools(ctx context.Context, arg GetRepo
 		&i.UpdatedAt,
 		&i.AcceptedProposalID,
 		&i.StructureCompletenessRule,
+		&i.FinalRevision,
 	)
 	return i, err
 }

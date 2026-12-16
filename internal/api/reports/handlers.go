@@ -447,13 +447,20 @@ func indexOfLower(haystack, needle string) int {
 
 // legacyVariant 是变体表为空时伪造的个人版变体（route.ts 的兼容分支）。
 func legacyVariant(report reportlib.ReportJSON) reportlib.VariantJSON {
+	var finalContent *string
+	finalStatus := "none"
+	if report.Content != "" {
+		finalContent = &report.Content
+		finalStatus = "current"
+	}
 	return reportlib.VariantJSON{
 		ID:                        -report.ID,
 		ReportID:                  report.ID,
 		Variant:                   "personal",
 		SourceDraft:               reportlib.EmptySourceDraft,
-		FinalContent:              &report.Content,
-		FinalStatus:               "current",
+		FinalContent:              finalContent,
+		FinalStatus:               finalStatus,
+		FinalRevision:             report.LegacyFinalRevision,
 		TemplateID:                nil,
 		TemplateName:              nil,
 		TemplateContent:           nil,
@@ -486,8 +493,8 @@ func getReportHandler(deps Deps) http.HandlerFunc {
 		}
 
 		variants := bundle.Variants
-		if len(variants) == 0 {
-			variants = []reportlib.VariantJSON{legacyVariant(bundle.Report)}
+		if len(variants) == 0 || (bundle.Report.LegacyFinalRevision > 0 && findVariantJSON(variants, "personal") == nil) {
+			variants = append(variants, legacyVariant(bundle.Report))
 		}
 		content := bundle.Report.Content
 		for _, variant := range variants {

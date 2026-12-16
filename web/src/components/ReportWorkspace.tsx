@@ -1,8 +1,7 @@
 import { apiFetch, traceSuffix } from '@/lib/api-client'
 
-import { useEffect, useMemo, useState } from 'react'
-import { useNavigate, useSearchParams } from 'react-router'
-import { Link } from 'react-router'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Link, useNavigate, useSearchParams } from 'react-router'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import {
@@ -20,7 +19,7 @@ import {
   User,
 } from 'lucide-react'
 import { toast } from 'sonner'
-import { MilkdownEditor } from '@/components/editor/MilkdownEditor'
+import { MilkdownEditor, type MilkdownEditorHandle } from '@/components/editor/MilkdownEditor'
 import { GenerationWorkspace } from '@/components/GenerationWorkspace'
 import { ReportReviewGate } from '@/components/report/ReportReviewGate'
 import { AnnotatedFinal } from '@/components/report/annotations/AnnotatedFinal'
@@ -58,6 +57,7 @@ function normalizeBundle(data: Partial<ReportBundle> & { id: number; content?: s
     sourceDraft: EMPTY_SOURCE_DRAFT,
     finalContent: data.content ?? null,
     finalStatus: data.content ? 'current' : 'none',
+    finalRevision: data.content ? 1 : 0,
     templateId: null,
     templateName: null,
     templateContent: null,
@@ -114,11 +114,13 @@ export function ReportWorkspace({
   const [styleOptions, setStyles] = useState<StyleOption[]>([])
   const [variant, setVariant] = useState<AudienceVariant>(requestedAudience ?? 'personal')
   const [content, setContent] = useState('')
+  const editorRef = useRef<MilkdownEditorHandle>(null)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState<string | null>(null)
   const [editorKey, setEditorKey] = useState(0)
   const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>(editable ? 'ai' : 'content')
   const [pane, setPane] = useState<ContentPane>('final')
+  const [saveConflict, setSaveConflict] = useState<string | null>(null)
 
   const currentVariant = useMemo(
     () => bundle?.variants.find((item) => item.variant === variant) ?? null,
@@ -155,9 +157,10 @@ export function ReportWorkspace({
         // The library carries its selected audience in the URL. Honor it
         // exactly: a requested variant that is absent must surface as missing,
         // never be replaced by the other audience's content.
-        const selectedAudience = requestedAudience ?? normalized.variants.find((item) => item.variant === 'personal')?.variant
-            ?? normalized.variants[0]?.variant
-            ?? 'personal'
+        const selectedAudience = requestedAudience
+          ?? normalized.variants.find((item) => item.variant === 'personal')?.variant
+          ?? normalized.variants[0]?.variant
+          ?? 'personal'
         const initialVariant = normalized.variants.find((item) => item.variant === selectedAudience) ?? null
         setBundle(normalized)
         setVariant(selectedAudience)
@@ -175,6 +178,7 @@ export function ReportWorkspace({
   }, [reportId, requestedAudience])
 
   function selectVariant(nextVariant: AudienceVariant) {
+    if (busy !== null) return
     const next = bundle?.variants.find((item) => item.variant === nextVariant)
     if (!next) return
     setVariant(nextVariant)
@@ -183,12 +187,14 @@ export function ReportWorkspace({
       nextParams.set('audience', nextVariant)
       return nextParams
     }, { replace: true })
+    setSaveConflict(null)
     setContent(next.finalContent ?? next.sourceDraft ?? '')
     setEditorKey((key) => key + 1)
     setPane('final')
   }
 
   function acceptGeneratedVariant(updated: ReportVariant) {
+    setSaveConflict(null)
     setBundle((current) => current ? {
       ...current,
       variants: current.variants.map((item) => item.id === updated.id ? updated : item),
@@ -199,7 +205,8 @@ export function ReportWorkspace({
   }
 
   async function saveEditedFinal() {
-    if (!currentVariant?.finalContent || !content.trim()) return
+    const draft = editorRef.current?.readMarkdown() ?? content
+    if (!currentVariant?.finalContent || !draft.trim()) return
     setBusy('save')
     try {
       const response = await apiFetch(`/api/reports/${reportId}/final`, {
@@ -207,17 +214,33 @@ export function ReportWorkspace({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           variant,
-          content,
-          templateId: currentVariant.templateId,
-          templateName: currentVariant.templateName,
-          templateContent: currentVariant.templateContent,
-          aiStyle: currentVariant.aiStyle,
+          content: draft,
           sourceRevision: currentVariant.sourceRevision,
+          expectedFinalRevision: currentVariant.finalRevision,
         }),
       })
       const updated = await response.json()
+      if (response.status === 409 && (updated.code === 'FINAL_REVISION_CONFLICT' || updated.code === 'SOURCE_REVISION_CONFLICT')) {
+        const latest = await apiFetch(`/api/reports/${reportId}`)
+        if (!latest.ok) throw new Error('The report changed. Could not load the latest version.' + traceSuffix(latest))
+        setBundle(normalizeBundle(await latest.json()))
+        setContent(editorRef.current?.readMarkdown() ?? draft)
+        setSaveConflict(updated.code === 'FINAL_REVISION_CONFLICT'
+          ? 'The final version changed. Review the latest version before saving again.'
+          : 'The source draft changed. Review the report before saving again.')
+        setWorkspaceMode('content')
+        setPane('final')
+        return
+      }
       if (!response.ok) throw new Error((updated.error || 'Save failed') + traceSuffix(response))
-      acceptGeneratedVariant(updated)
+      // Legacy saves return the report row, while modern saves return the audience variant.
+      acceptGeneratedVariant(currentVariant.id < 0 ? {
+        ...currentVariant,
+        finalContent: updated.content,
+        finalStatus: 'current',
+        finalRevision: updated.finalRevision,
+        updatedAt: updated.updatedAt,
+      } : updated)
       toast.success('Final version saved')
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Save failed')
@@ -236,6 +259,7 @@ export function ReportWorkspace({
       const normalized = normalizeBundle(data)
       const next = normalized.variants.find((item) => item.variant === variant)
       setBundle(normalized)
+      setSaveConflict(null)
       setContent(next?.finalContent ?? next?.sourceDraft ?? '')
       setEditorKey((key) => key + 1)
       setPane('source')
@@ -497,6 +521,12 @@ export function ReportWorkspace({
 
               <div hidden={pane !== 'final'}>
                 <div className={styles.documentPanel}>
+                  {saveConflict && (
+                    <div className={styles.staleNotice} role="alert">
+                      <AlertTriangle size={16} aria-hidden="true" />
+                      <span>{saveConflict}</span>
+                    </div>
+                  )}
                   {hasFinal ? (
                     <>
                       <div className={styles.panelLabelRow}>
@@ -514,7 +544,7 @@ export function ReportWorkspace({
                       )}
                       <div className={styles.finalDocument}>
                         <AnnotatedFinal
-                          key={`${reportId}:${variant}:${currentVariant.finalContent}`}
+                          key={`${reportId}:${variant}:${currentVariant.finalRevision}`}
                           reportID={reportId}
                           audience={variant}
                           markdown={currentVariant.finalContent ?? ''}
@@ -625,7 +655,7 @@ export function ReportWorkspace({
                     </button>
                   </div>
                   <div className={styles.editorShell}>
-                    <MilkdownEditor key={editorKey} value={content} onChange={setContent} />
+                    <MilkdownEditor key={editorKey} editorRef={editorRef} value={content} onChange={setContent} />
                   </div>
                 </div>
               )}

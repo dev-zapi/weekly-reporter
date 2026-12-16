@@ -109,3 +109,25 @@ func TestAnnotationNumbersAreAllocatedAtomically(t *testing.T) {
 		}
 	}
 }
+
+func TestLegacyAnnotationSurvivesRegeneration(t *testing.T) {
+	h := newHarness(t)
+	reportID := h.seedReport("Legacy", "", "2026-11-01", "2026-11-06", 1700000000)
+	report := fmt.Sprintf("/api/reports/%d", reportID)
+	path := report + "/variants/personal/annotations"
+	if response := h.do(http.MethodPut, report+"/final", `{"variant":"personal","content":"Legacy final"}`); response.Code != http.StatusOK {
+		t.Fatalf("save legacy final = %d: %s", response.Code, response.Body)
+	}
+	if response := h.do(http.MethodPost, path, `{"body":"Before regeneration","anchor":{"blockIndex":0}}`); response.Code != http.StatusCreated {
+		t.Fatalf("create before regeneration = %d: %s", response.Code, response.Body)
+	}
+	if response := h.do(http.MethodPost, report+"/regenerate-source", ""); response.Code != http.StatusOK {
+		t.Fatalf("regenerate = %d: %s", response.Code, response.Body)
+	}
+	if response := h.do(http.MethodGet, path+"/A1", ""); response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "Before regeneration") {
+		t.Fatalf("read migrated annotation = %d: %s", response.Code, response.Body)
+	}
+	if response := h.do(http.MethodPost, path, `{"body":"After regeneration","anchor":{"blockIndex":0}}`); response.Code != http.StatusCreated || !strings.Contains(response.Body.String(), `"number":"A2"`) {
+		t.Fatalf("append after regeneration = %d: %s", response.Code, response.Body)
+	}
+}

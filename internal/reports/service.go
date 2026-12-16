@@ -426,7 +426,7 @@ func RegenerateSourceDrafts(ctx context.Context, queries *db.Queries, reportID i
 	}
 	drafts := VariantSourceDrafts(draftEvents, scopes)
 
-	err = queries.InTx(ctx, func(tx *db.Queries) error {
+	err = queries.InImmediateTx(ctx, func(tx *db.Queries) error {
 		current, err := tx.ListReportVariantsForReportRoutes(ctx, db.ListReportVariantsForReportRoutesParams{
 			IDFilter:     int64(0),
 			ReportFilter: int64(1),
@@ -474,10 +474,15 @@ func RegenerateSourceDrafts(ctx context.Context, queries *db.Queries, reportID i
 				if existing.FinalContent != nil && *existing.FinalContent != "" {
 					finalStatus = "stale"
 				}
+				finalRevision := existing.FinalRevision
+				if finalStatus != existing.FinalStatus {
+					finalRevision++
+				}
 				if err := tx.UpdateReportVariantSourceForReportRoutes(ctx, db.UpdateReportVariantSourceForReportRoutesParams{
 					SourceDraft:    draftFor(drafts, variant),
 					SourceRevision: nextRevision,
 					FinalStatus:    finalStatus,
+					FinalRevision:  finalRevision,
 					UpdatedAt:      now,
 					ID:             existing.ID,
 				}); err != nil {
@@ -485,7 +490,7 @@ func RegenerateSourceDrafts(ctx context.Context, queries *db.Queries, reportID i
 				}
 				continue
 			}
-			if _, err := tx.InsertReportVariantForReportRoutes(ctx, db.InsertReportVariantForReportRoutesParams{
+			params := db.InsertReportVariantForReportRoutesParams{
 				ReportID:       reportID,
 				Variant:        variant,
 				SourceDraft:    draftFor(drafts, variant),
@@ -493,8 +498,31 @@ func RegenerateSourceDrafts(ctx context.Context, queries *db.Queries, reportID i
 				SourceRevision: nextRevision,
 				CreatedAt:      now,
 				UpdatedAt:      now,
-			}); err != nil {
+			}
+			if variant == "personal" {
+				// This report can still be saved through its legacy personal final.
+				// Move that final and its revision into the materialized variant.
+				legacy, err := tx.GetReportForReportRoutes(ctx, reportID)
+				if err != nil {
+					return err
+				}
+				params.FinalRevision = legacy.LegacyFinalRevision
+				if legacy.Content != "" && legacy.LegacyFinalRevision > 0 {
+					params.FinalStatus = "stale"
+					params.FinalContent = &legacy.Content
+					params.FinalRevision++
+				}
+			}
+			variantID, err := tx.InsertReportVariantForReportRoutes(ctx, params)
+			if err != nil {
 				return err
+			}
+			if variant == "personal" {
+				if err := tx.TransferReportAnnotationScope(ctx, db.TransferReportAnnotationScopeParams{
+					ToVariantID: variantID, FromVariantID: -reportID,
+				}); err != nil {
+					return err
+				}
 			}
 		}
 

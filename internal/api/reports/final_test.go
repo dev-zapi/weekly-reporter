@@ -1,10 +1,15 @@
 package reports_test
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/dev-zapi/weekly-reporter/internal/api"
+	"github.com/dev-zapi/weekly-reporter/internal/auth"
 )
 
 // 用例集逐条对照 src/app/api/reports/[id]/final/route.test.ts（ADR-0029）。
@@ -453,5 +458,134 @@ func TestSaveFinalMalformedBody(t *testing.T) {
 	}
 	if !strings.HasPrefix(response.Details, "Error: ") {
 		t.Fatalf("malformed details = %q, want String(error) prefix", response.Details)
+	}
+}
+
+func TestFinalRevisionSerializesReviewBasedSaves(t *testing.T) {
+	h := newHarness(t)
+	pat, err := auth.CreatePAT(context.Background(), h.conn, "review client", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	patRouter := api.NewRouter(api.Options{
+		Auth:    auth.Options{Store: auth.QueriesStore{Queries: h.conn}},
+		Queries: h.conn,
+	})
+	reportID, _ := seedFinalFixture(t, h)
+	h.seedVariant(reportID, "personal", "personal draft", nil, 2, nil)
+	path := "/api/reports/" + itoa(reportID)
+	requireFinalRevision(t, h, path, "leadership", 0, "none", "")
+	requireFinalRevision(t, h, path, "personal", 0, "none", "")
+
+	type outcome struct {
+		content string
+		status  int
+		body    string
+	}
+	results := make(chan outcome, 2)
+	for _, content := range []string{"First final", "Second final"} {
+		go func() {
+			req := httptest.NewRequest(http.MethodPut, path+"/final", strings.NewReader(
+				`{"variant":"leadership","content":"`+content+`","sourceRevision":2,"expectedFinalRevision":0}`))
+			req.Header.Set("Authorization", "Bearer "+pat.Token)
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			patRouter.ServeHTTP(rec, req)
+			results <- outcome{content, rec.Code, rec.Body.String()}
+		}()
+	}
+	var winner string
+	for range 2 {
+		result := <-results
+		switch result.status {
+		case http.StatusOK:
+			if winner != "" {
+				t.Fatalf("both writers succeeded: %s", result.body)
+			}
+			winner = result.content
+		case http.StatusConflict:
+			if !strings.Contains(result.body, "FINAL_REVISION_CONFLICT") {
+				t.Fatalf("unexpected conflict: %s", result.body)
+			}
+		default:
+			t.Fatalf("unexpected status %d: %s", result.status, result.body)
+		}
+	}
+	if winner == "" {
+		t.Fatal("neither writer saved")
+	}
+	requireFinalRevision(t, h, path, "leadership", 1, "current", winner)
+	requireFinalRevision(t, h, path, "personal", 0, "none", "")
+
+	// Retrying after re-reading, even with the same content, advances the revision.
+	rec := h.do(http.MethodPut, path+"/final", `{"variant":"leadership","content":"`+winner+`","expectedFinalRevision":1}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"finalRevision":2`) {
+		t.Fatalf("save against latest revision: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func requireFinalRevision(t *testing.T, h *harness, path, audience string, revision int64, status, content string) {
+	t.Helper()
+	rec := h.do(http.MethodGet, path, "")
+	var body struct {
+		Variants []struct {
+			Audience string `json:"variant"`
+			Revision *int64 `json:"finalRevision"`
+			Status   string `json:"finalStatus"`
+			Content  string `json:"finalContent"`
+		} `json:"variants"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); rec.Code != http.StatusOK || err != nil {
+		t.Fatalf("read report: %d %s (%v)", rec.Code, rec.Body.String(), err)
+	}
+	for _, variant := range body.Variants {
+		if variant.Audience == audience && variant.Revision != nil && *variant.Revision == revision &&
+			variant.Status == status && variant.Content == content {
+			return
+		}
+	}
+	t.Fatalf("want %s revision %d with status %s and content %q, got %s", audience, revision, status, content, rec.Body.String())
+}
+
+func TestLegacyFinalRevisionSurvivesRegeneration(t *testing.T) {
+	h := newHarness(t)
+	reportID := h.seedReport("Legacy report", "", "2024-01-08", "2024-01-14", 1705310800)
+	path := "/api/reports/" + itoa(reportID)
+	requireFinalRevision(t, h, path, "personal", 0, "none", "")
+
+	save := h.do(http.MethodPut, path+"/final", `{"variant":"personal","content":"Legacy final","expectedFinalRevision":0}`)
+	if save.Code != http.StatusOK || !strings.Contains(save.Body.String(), `"finalRevision":1`) {
+		t.Fatalf("save legacy final: %d %s", save.Code, save.Body.String())
+	}
+	conflict := h.do(http.MethodPut, path+"/final", `{"variant":"personal","content":"Outdated edit","expectedFinalRevision":0}`)
+	if conflict.Code != http.StatusConflict || !strings.Contains(conflict.Body.String(), "FINAL_REVISION_CONFLICT") {
+		t.Fatalf("legacy conflict: %d %s", conflict.Code, conflict.Body.String())
+	}
+
+	for range 2 {
+		regenerated := h.do(http.MethodPost, path+"/regenerate-source", "")
+		if regenerated.Code != http.StatusOK {
+			t.Fatalf("regenerate: %d %s", regenerated.Code, regenerated.Body.String())
+		}
+		requireFinalRevision(t, h, path, "personal", 2, "stale", "Legacy final")
+		requireFinalRevision(t, h, path, "leadership", 0, "none", "")
+	}
+}
+
+func TestVariantFinalRevisionChangesWhenRegenerationMakesFinalStale(t *testing.T) {
+	h := newHarness(t)
+	reportID, _ := seedFinalFixture(t, h)
+	path := "/api/reports/" + itoa(reportID)
+	save := h.do(http.MethodPut, path+"/final", `{"variant":"leadership","content":"Compatible final save"}`)
+	if save.Code != http.StatusOK || !strings.Contains(save.Body.String(), `"finalRevision":1`) {
+		t.Fatalf("save without a final precondition: %d %s", save.Code, save.Body.String())
+	}
+	for range 2 {
+		regenerated := h.do(http.MethodPost, path+"/regenerate-source", "")
+		if regenerated.Code != http.StatusOK {
+			t.Fatalf("regenerate: %d %s", regenerated.Code, regenerated.Body.String())
+		}
+		requireFinalRevision(t, h, path, "leadership", 2, "stale", "Compatible final save")
+		requireFinalRevision(t, h, path, "personal", 0, "none", "")
 	}
 }

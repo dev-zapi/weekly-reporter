@@ -102,13 +102,14 @@ test('启动预置旧版本数据库时保留 legacy 终版且不伪造会话或
   try {
     const opened = await request.get(`${app.url}/api/reports/1`)
     expect(opened.ok()).toBe(true)
-    const legacy = await opened.json() as { variants: Array<{ sourceRevision: number; finalContent: string }> }
-    expect(legacy.variants).toEqual([expect.objectContaining({ sourceRevision: 0, finalContent: 'Original legacy final' })])
+    const legacy = await opened.json() as { variants: Array<{ sourceRevision: number; finalRevision: number; finalContent: string }> }
+    expect(legacy.variants).toEqual([expect.objectContaining({ sourceRevision: 0, finalRevision: 1, finalContent: 'Original legacy final' })])
 
     const saved = await request.put(`${app.url}/api/reports/1/final`, {
-      data: { variant: 'personal', content: 'Edited legacy final' },
+      data: { variant: 'personal', content: 'Edited legacy final', expectedFinalRevision: 1 },
     })
     expect(saved.ok()).toBe(true)
+    expect(await saved.json()).toEqual(expect.objectContaining({ finalRevision: 2 }))
 
     await expect.poll(async () => {
       const response = await request.get(`${app.url}/api/reports/1`)
