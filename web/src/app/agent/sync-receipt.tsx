@@ -22,7 +22,7 @@ export function SyncReceiptDetails({ value, interrupted }: { value: SyncReceipt;
               <li key={branch.name}>
                 <strong>{branch.name}</strong>{' · '}
                 {branch.status === 'success'
-                  ? `${branch.commitsCount} commits, ${branch.eventsCount} new events`
+                  ? `${branch.commitsCount} ${branch.commitsCount === 1 ? 'commit' : 'commits'}, ${branch.eventsCount} new ${branch.eventsCount === 1 ? 'event' : 'events'}`
                   : branch.error ?? 'Pending'}
               </li>
             ))}

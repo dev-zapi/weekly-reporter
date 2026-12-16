@@ -124,7 +124,10 @@ func (s *Service) PrepareSyncConfirmation(ctx context.Context, sessionID int64, 
 		if err != nil {
 			return err
 		}
-		const message = "Sync approved collection sources"
+		message := "Sync approved collection sources"
+		if retryTurnID != 0 {
+			message = "Retry collection sync"
+		}
 		session, err := tx.AdvanceAgentSession(ctx, db.AdvanceAgentSessionParams{ID: sessionID, UpdatedAt: now.UnixMilli(), Title: message})
 		if err != nil {
 			return err
