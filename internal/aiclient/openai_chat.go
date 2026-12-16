@@ -26,7 +26,9 @@ func (c *Client) generateChatCompletions(ctx context.Context, req ObjectRequest)
 			},
 		},
 	}
-	setTemperature(body, req.Temperature)
+	if !req.OmitTemperature {
+		setTemperature(body, req.Temperature)
+	}
 
 	base, err := c.baseURL(defaultOpenAIBaseURL)
 	if err != nil {

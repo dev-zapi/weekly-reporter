@@ -8,12 +8,14 @@ import (
 	"math"
 	"net/http"
 
+	"github.com/dev-zapi/weekly-reporter/internal/aiclient"
 	"github.com/dev-zapi/weekly-reporter/internal/api/jsdate"
 	"github.com/dev-zapi/weekly-reporter/internal/api/jsnum"
 	"github.com/dev-zapi/weekly-reporter/internal/api/jsstr"
 	"github.com/dev-zapi/weekly-reporter/internal/db"
 	"github.com/dev-zapi/weekly-reporter/internal/engine/tools"
 	"github.com/dev-zapi/weekly-reporter/internal/generation"
+	"github.com/dev-zapi/weekly-reporter/internal/modelconfig"
 )
 
 // 本文件是引擎的持久化面：逐条对照 src/lib/generation/stream.ts 与 service.ts
@@ -25,12 +27,9 @@ const (
 	maxProposalCharacters    = 200_000
 )
 
-// aiConfig 是 ai_config 单行里引擎需要的四列。
 type aiConfig struct {
-	Protocol string
-	BaseURL  string
-	APIKey   string
-	Model    string
+	aiclient.Config
+	Temperature *float64
 }
 
 // sessionDetail 复刻 getGenerationSessionDetail 的引擎视图（不经过 HTTP 形状）。
@@ -113,14 +112,14 @@ func (e *Engine) loadDetail(ctx context.Context, reportID, sessionID int64) (*se
 }
 
 func (e *Engine) loadAIConfig(ctx context.Context) (*aiConfig, error) {
-	row, err := e.Queries.GetAIConfigForAI(ctx)
+	config, err := modelconfig.Current(ctx, e.Queries)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	return &aiConfig{Protocol: row.Protocol, BaseURL: row.ApiUrl, APIKey: row.ApiKey, Model: row.Model}, nil
+	return &aiConfig{Config: config.Client, Temperature: config.Parameters.TemperatureFor(config.Client.Protocol, "")}, nil
 }
 
 // appendPart 复刻 appendGenerationPart：sequence = max+1，BEGIN IMMEDIATE 包住

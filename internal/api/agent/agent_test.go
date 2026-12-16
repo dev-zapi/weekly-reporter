@@ -17,19 +17,19 @@ import (
 	"github.com/dev-zapi/weekly-reporter/internal/db/dbtest"
 )
 
-type waitingModel struct{ started chan<- struct{} }
+type waitingModel struct{ started chan<- aiclient.StepRequest }
 
-func (model waitingModel) RunStep(ctx context.Context, _ aiclient.StepRequest, emit func(aiclient.Event) error) (*aiclient.StepResult, error) {
+func (model waitingModel) RunStep(ctx context.Context, request aiclient.StepRequest, emit func(aiclient.Event) error) (*aiclient.StepResult, error) {
 	if err := emit(aiclient.Event{Kind: aiclient.EventTextDelta, Text: "Partial response."}); err != nil {
 		return nil, err
 	}
-	model.started <- struct{}{}
+	model.started <- request
 	<-ctx.Done()
 	return nil, ctx.Err()
 }
 
 func TestAgentTurnAdmissionReplayAndStop(t *testing.T) {
-	started := make(chan struct{}, 1)
+	started := make(chan aiclient.StepRequest, 1)
 	router := api.NewRouter(api.Options{
 		Auth: auth.Options{Disabled: true}, Queries: db.New(dbtest.New(t)),
 		EngineProvider: func(aiclient.Config, []aiclient.Tool, ...aiclient.StepOption) aiclient.StepProvider {
@@ -45,7 +45,7 @@ func TestAgentTurnAdmissionReplayAndStop(t *testing.T) {
 		return rec
 	}
 
-	config := request(http.MethodPut, "/api/settings/ai", `{"model":"scripted","protocol":"openai-compatible","apiUrl":"http://127.0.0.1/v1","apiKey":"scripted"}`)
+	config := request(http.MethodPut, "/api/settings/ai", `{"model":"scripted","protocol":"openai-compatible","apiUrl":"http://127.0.0.1/v1","apiKey":"scripted","temperature":0}`)
 	if config.Code != http.StatusOK {
 		t.Fatalf("configure model: %d %s", config.Code, config.Body)
 	}
@@ -59,12 +59,15 @@ func TestAgentTurnAdmissionReplayAndStop(t *testing.T) {
 	}
 	sessionPath := "/api/agent/sessions/" + strconv.FormatInt(session.ID, 10)
 	turnsPath := sessionPath + "/turns"
-	submission := `{"message":"Yesterday’s work","timeZone":"America/New_York","expectedSessionVersion":0,"clientSubmissionId":"first"}`
+	submission := `{"message":"Yesterday’s work","timeZone":"America/New_York","expectedSessionVersion":0,"clientSubmissionId":"first","reasoningEffort":"medium"}`
 
 	first := make(chan *httptest.ResponseRecorder, 1)
 	go func() { first <- request(http.MethodPost, turnsPath, submission) }()
 	select {
-	case <-started:
+	case modelRequest := <-started:
+		if modelRequest.OmitTemperature || modelRequest.Temperature != 0 {
+			t.Fatalf("actual model sampling = %+v", modelRequest)
+		}
 	case res := <-first:
 		t.Fatalf("turn exited before the model started: %d %s", res.Code, res.Body)
 	case <-ctx.Done():
@@ -82,6 +85,10 @@ func TestAgentTurnAdmissionReplayAndStop(t *testing.T) {
 	changed := request(http.MethodPost, turnsPath, strings.Replace(submission, "Yesterday’s work", "Different message", 1))
 	if changed.Code != http.StatusConflict {
 		t.Fatalf("changed replay: %d %s", changed.Code, changed.Body)
+	}
+	changedEffort := request(http.MethodPost, turnsPath, strings.Replace(submission, "medium", "high", 1))
+	if changedEffort.Code != http.StatusConflict {
+		t.Fatalf("changed reasoning effort replay: %d %s", changedEffort.Code, changedEffort.Body)
 	}
 	another := request(http.MethodPost, turnsPath, `{"message":"A second turn","timeZone":"America/New_York","expectedSessionVersion":1,"clientSubmissionId":"second"}`)
 	if another.Code != http.StatusConflict {
@@ -103,7 +110,10 @@ func TestAgentTurnAdmissionReplayAndStop(t *testing.T) {
 	}
 	persisted := request(http.MethodGet, turnPath, "")
 	if persisted.Code != http.StatusOK || !strings.Contains(persisted.Body.String(), "Partial response.") ||
-		!strings.Contains(persisted.Body.String(), `"status":"aborted"`) {
+		!strings.Contains(persisted.Body.String(), `"status":"aborted"`) ||
+		!strings.Contains(persisted.Body.String(), `"requestedReasoningEffort":"medium"`) ||
+		!strings.Contains(persisted.Body.String(), `"effortFallback":true`) ||
+		!strings.Contains(persisted.Body.String(), `"temperature":0`) {
 		t.Fatalf("load stopped turn: %d %s", persisted.Code, persisted.Body)
 	}
 }

@@ -108,7 +108,7 @@ func TestPolishEventUsesStyleFromTemplate(t *testing.T) {
 		t.Fatalf("style = %q, want 技术研发", resp.Style)
 	}
 
-	// 模板指向的风格提示词与温度必须真的送到 provider。
+	// 模板指向的风格提示词送到 provider。
 	request := h.mock.lastRequest()
 	if request.Path != "/responses" {
 		t.Fatalf("provider path = %q", request.Path)
@@ -117,8 +117,8 @@ func TestPolishEventUsesStyleFromTemplate(t *testing.T) {
 	if prompt != "技术研发提示词\n\n请润色以下内容。保持原意不变，仅优化表达方式、补充数据感、调整句式。直接返回润色后文本，不要添加任何解释。\n内容中的 @数字（如 @7008）是对另一事件的引用，必须原样保留，不改写、不展开、不删除。\n\nTest content" {
 		t.Fatalf("prompt = %q", prompt)
 	}
-	if temperature := request.Body["temperature"]; temperature != 0.4 {
-		t.Fatalf("temperature = %v, want 0.4", temperature)
+	if temperature, sent := request.Body["temperature"]; sent {
+		t.Fatalf("legacy style temperature was sent: %v", temperature)
 	}
 }
 
@@ -151,8 +151,8 @@ func TestPolishEventPrioritizesStyleOverrideOverTemplate(t *testing.T) {
 	if resp.Style != "极简干练" {
 		t.Fatalf("style = %q, want 极简干练", resp.Style)
 	}
-	if temperature := h.mock.lastRequest().Body["temperature"]; temperature != 0.2 {
-		t.Fatalf("temperature = %v, want 0.2", temperature)
+	if temperature, sent := h.mock.lastRequest().Body["temperature"]; sent {
+		t.Fatalf("legacy style temperature was sent: %v", temperature)
 	}
 }
 
@@ -186,8 +186,8 @@ func TestPolishEventSeedsBuiltinStylesWhenTableIsEmpty(t *testing.T) {
 	if resp.Style != "正式汇报" {
 		t.Fatalf("style = %q, want 正式汇报", resp.Style)
 	}
-	if temperature := h.mock.lastRequest().Body["temperature"]; temperature != 0.3 {
-		t.Fatalf("temperature = %v, want 0.3", temperature)
+	if temperature, sent := h.mock.lastRequest().Body["temperature"]; sent {
+		t.Fatalf("legacy style temperature was sent: %v", temperature)
 	}
 
 	// 四条内置风格都进库，formal 是默认。
@@ -222,8 +222,8 @@ func TestPolishEventSeededStyleHonorsOverride(t *testing.T) {
 	if resp.Style != "技术研发" {
 		t.Fatalf("style = %q, want 技术研发", resp.Style)
 	}
-	if temperature := h.mock.lastRequest().Body["temperature"]; temperature != 0.4 {
-		t.Fatalf("temperature = %v, want 0.4", temperature)
+	if temperature, sent := h.mock.lastRequest().Body["temperature"]; sent {
+		t.Fatalf("legacy style temperature was sent: %v", temperature)
 	}
 }
 

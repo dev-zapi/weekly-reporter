@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"strings"
 )
@@ -139,6 +140,7 @@ func (p *compatStepProvider) buildRequest(req StepRequest) (map[string]any, erro
 			"include_usage": true,
 		},
 	}
+	maps.Copy(body, ReasoningFields(ProtocolOpenAICompatible, req.ReasoningEffort))
 	reasoning := isOpenAIReasoningModel(p.cfg.Model)
 	if reasoning {
 		// 推理模型用 max_completion_tokens，且不接受采样参数。
@@ -149,7 +151,7 @@ func (p *compatStepProvider) buildRequest(req StepRequest) (map[string]any, erro
 		if req.MaxOutputTokens > 0 {
 			body["max_tokens"] = req.MaxOutputTokens
 		}
-		if !req.OmitTemperature {
+		if !req.OmitTemperature && req.ReasoningEffort == "" {
 			setTemperature(body, req.Temperature)
 		}
 	}

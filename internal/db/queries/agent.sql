@@ -21,8 +21,8 @@ RETURNING *;
 
 -- name: CreateAgentTurn :one
 INSERT INTO agent_turns (
-    session_id, sequence, client_submission_id, message, time_zone, status, protocol, model, created_at
-) VALUES (?, ?, ?, ?, ?, 'running', ?, ?, ?)
+    session_id, sequence, client_submission_id, message, time_zone, status, protocol, model, created_at, model_parameters_json
+) VALUES (?, ?, ?, ?, ?, 'running', ?, ?, ?, ?)
 RETURNING *;
 
 -- name: GetAgentTurn :one

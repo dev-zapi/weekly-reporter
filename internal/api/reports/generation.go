@@ -14,12 +14,12 @@ import (
 
 	"github.com/dev-zapi/weekly-reporter/internal/aiclient"
 	"github.com/dev-zapi/weekly-reporter/internal/api/jsjson"
-	"github.com/dev-zapi/weekly-reporter/internal/api/jsnum"
 	"github.com/dev-zapi/weekly-reporter/internal/api/jsparse"
 	"github.com/dev-zapi/weekly-reporter/internal/api/jsstr"
 	"github.com/dev-zapi/weekly-reporter/internal/api/respond"
 	"github.com/dev-zapi/weekly-reporter/internal/db"
 	"github.com/dev-zapi/weekly-reporter/internal/engine"
+	"github.com/dev-zapi/weekly-reporter/internal/modelconfig"
 	reportlib "github.com/dev-zapi/weekly-reporter/internal/reports"
 )
 
@@ -151,11 +151,6 @@ func generateReportHandler(deps Deps) http.HandlerFunc {
 			failGenerate(w, err)
 			return
 		}
-		temperature, ok := jsnum.ParseFloat(style.Temperature)
-		if !ok {
-			temperature = math.NaN()
-		}
-
 		result, err := generateFinalReport(r, deps, generateFinalReportInput{
 			sourceDraft: reportVariant.SourceDraft,
 			template:    template.Content,
@@ -163,7 +158,7 @@ func generateReportHandler(deps Deps) http.HandlerFunc {
 			weekStart:   bundle.Report.WeekStart,
 			weekEnd:     bundle.Report.WeekEnd,
 			stylePrompt: style.SystemPrompt,
-		}, temperature)
+		})
 		if err != nil {
 			failGenerate(w, err)
 			return
@@ -220,24 +215,19 @@ type generateFinalReportResult struct {
 }
 
 // generateFinalReport 复刻 src/lib/ai.ts 的 generateFinalReport（generateObject）。
-func generateFinalReport(r *http.Request, deps Deps, input generateFinalReportInput, temperature float64) (generateFinalReportResult, error) {
+func generateFinalReport(r *http.Request, deps Deps, input generateFinalReportInput) (generateFinalReportResult, error) {
 	systemPrompt, err := loadSystemPrompt(r, deps, "generate")
 	if err != nil {
 		return generateFinalReportResult{}, err
 	}
-	config, err := deps.Queries.GetAIConfigForAI(r.Context())
+	config, err := modelconfig.Current(r.Context(), deps.Queries)
 	if errors.Is(err, sql.ErrNoRows) {
 		return generateFinalReportResult{}, errAINotConfigured
 	}
 	if err != nil {
 		return generateFinalReportResult{}, err
 	}
-	client := aiclient.New(aiclient.Config{
-		Protocol: config.Protocol,
-		BaseURL:  config.ApiUrl,
-		APIKey:   config.ApiKey,
-		Model:    config.Model,
-	})
+	client := aiclient.New(config.Client)
 
 	variantLabel := "个人版"
 	if input.variant == "leadership" {
@@ -267,11 +257,12 @@ func generateFinalReport(r *http.Request, deps Deps, input generateFinalReportIn
 - content：完整的终版 Markdown 正文；“只返回终版 Markdown 正文”的规则仅约束此字段。
 `
 
-	text, err := client.GenerateObject(r.Context(), aiclient.ObjectRequest{
-		Prompt:      prompt,
-		Temperature: temperature,
-		Schema:      json.RawMessage(generateFinalSchema),
-	})
+	temperature := config.Parameters.TemperatureFor(config.Client.Protocol, "")
+	request := aiclient.ObjectRequest{Prompt: prompt, Schema: json.RawMessage(generateFinalSchema), OmitTemperature: temperature == nil}
+	if temperature != nil {
+		request.Temperature = *temperature
+	}
+	text, err := client.GenerateObject(r.Context(), request)
 	if err != nil {
 		return generateFinalReportResult{}, err
 	}

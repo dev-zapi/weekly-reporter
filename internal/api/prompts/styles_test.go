@@ -260,9 +260,8 @@ func TestStylesGetByID(t *testing.T) {
 	}
 }
 
-// PUT 走 aiStyleSchema.partial()：任何缺失字段都保留旧值，但 temperature 的
-// default(0.3) 在 partial 下仍然生效 → 未提供时会写成 "0.3"。
-func TestStylesUpdateDefaultsTemperatureAndKeepsOthers(t *testing.T) {
+// Updating writing requirements preserves historical temperature.
+func TestStylesUpdateKeepsHistoricalTemperatureAndOtherFields(t *testing.T) {
 	h := newHarness(t)
 	detail := "medium"
 	id := h.seedStyle("keep", "旧名", "旧提示", "0.9", &detail, nil, 0, 1_700_000_000)
@@ -275,15 +274,15 @@ func TestStylesUpdateDefaultsTemperatureAndKeepsOthers(t *testing.T) {
 	if resp.Style.Label != "新名" || resp.Style.Key != "keep" || resp.Style.SystemPrompt != "旧提示" {
 		t.Fatalf("style = %+v", resp.Style)
 	}
-	if resp.Style.Temperature != "0.3" {
-		t.Fatalf("temperature = %q, want zod default 0.3 applied in partial", resp.Style.Temperature)
+	if resp.Style.Temperature != "0.9" {
+		t.Fatalf("temperature = %q, want original 0.9", resp.Style.Temperature)
 	}
 	if resp.Style.DetailLevel == nil || *resp.Style.DetailLevel != "medium" {
 		t.Fatalf("detailLevel = %+v, want kept", resp.Style.DetailLevel)
 	}
 
 	key, label, prompt, temperature, detailLevel, _, _ := h.styleRow(id)
-	if key != "keep" || label != "新名" || prompt != "旧提示" || temperature != "0.3" || detailLevel == nil || *detailLevel != "medium" {
+	if key != "keep" || label != "新名" || prompt != "旧提示" || temperature != "0.9" || detailLevel == nil || *detailLevel != "medium" {
 		t.Fatalf("row = %q %q %q %q %v", key, label, prompt, temperature, detailLevel)
 	}
 }

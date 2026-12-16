@@ -14,6 +14,7 @@ import (
 	"github.com/dev-zapi/weekly-reporter/internal/aiclient"
 	"github.com/dev-zapi/weekly-reporter/internal/db"
 	"github.com/dev-zapi/weekly-reporter/internal/engine"
+	"github.com/dev-zapi/weekly-reporter/internal/modelconfig"
 )
 
 const instructions = `You are the Weekly Reporter system Agent. Help the user understand their work from the application's recorded timeline.
@@ -66,16 +67,17 @@ type History struct {
 }
 
 type Turn struct {
-	ID                 int64   `json:"id"`
-	Sequence           int64   `json:"sequence"`
-	ClientSubmissionID string  `json:"clientSubmissionId"`
-	Message            string  `json:"message"`
-	TimeZone           string  `json:"timeZone"`
-	Status             string  `json:"status"`
-	Protocol           string  `json:"protocol"`
-	Model              string  `json:"model"`
-	Error              *string `json:"error,omitempty"`
-	Steps              []Step  `json:"steps"`
+	ID                 int64            `json:"id"`
+	Sequence           int64            `json:"sequence"`
+	ClientSubmissionID string           `json:"clientSubmissionId"`
+	Message            string           `json:"message"`
+	TimeZone           string           `json:"timeZone"`
+	Status             string           `json:"status"`
+	Protocol           string           `json:"protocol"`
+	Model              string           `json:"model"`
+	ModelParameters    *ModelParameters `json:"modelParameters,omitempty"`
+	Error              *string          `json:"error,omitempty"`
+	Steps              []Step           `json:"steps"`
 }
 
 type Step struct {
@@ -96,6 +98,7 @@ type Submission struct {
 	ClientSubmissionID     string `json:"clientSubmissionId"`
 	ExpectedSessionVersion *int64 `json:"expectedSessionVersion"`
 	TimeZone               string `json:"timeZone"`
+	ReasoningEffort        string `json:"reasoningEffort,omitempty"`
 }
 
 type PreparedTurn struct {
@@ -182,6 +185,12 @@ func (s *Service) PrepareTurn(ctx context.Context, sessionID int64, submission S
 		submission.TimeZone == "" || submission.TimeZone == "Local" {
 		return PreparedTurn{}, ErrInvalidInput
 	}
+	if submission.ReasoningEffort == "auto" {
+		submission.ReasoningEffort = ""
+	}
+	if submission.ReasoningEffort != "" && !modelconfig.AllowsEffort(aiclient.ProtocolOpenAI, submission.ReasoningEffort) {
+		return PreparedTurn{}, ErrInvalidInput
+	}
 	location, err := time.LoadLocation(submission.TimeZone)
 	if err != nil {
 		return PreparedTurn{}, ErrInvalidInput
@@ -197,13 +206,21 @@ func (s *Service) PrepareTurn(ctx context.Context, sessionID int64, submission S
 			SessionID: sessionID, ClientSubmissionID: submission.ClientSubmissionID,
 		})
 		if err == nil {
-			if existing.Message != submission.Message || existing.TimeZone != submission.TimeZone ||
+			turn, err := turnFromRow(existing)
+			if err != nil {
+				return err
+			}
+			var requestedEffort string
+			if turn.ModelParameters != nil {
+				requestedEffort = turn.ModelParameters.RequestedReasoningEffort
+			}
+			if requestedEffort != submission.ReasoningEffort || existing.Message != submission.Message || existing.TimeZone != submission.TimeZone ||
 				existing.Sequence-1 != *submission.ExpectedSessionVersion {
 				return ErrSubmissionConflict
 			}
 			prepared.Replay = true
-			prepared.Turn, err = turnFromRow(existing)
-			return err
+			prepared.Turn = turn
+			return nil
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
@@ -222,14 +239,18 @@ func (s *Service) PrepareTurn(ctx context.Context, sessionID int64, submission S
 		if active != 0 {
 			return ErrConflict
 		}
-		cfg, err := tx.GetAIConfigForAI(ctx)
+		cfg, err := modelconfig.Current(ctx, tx)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrModelMissing
 		}
 		if err != nil {
 			return err
 		}
-		prepared.model = aiclient.Config{Protocol: cfg.Protocol, BaseURL: cfg.ApiUrl, APIKey: cfg.ApiKey, Model: cfg.Model}
+		prepared.model = cfg.Client
+		parameters, err := json.Marshal(turnModelParameters(cfg, submission.ReasoningEffort))
+		if err != nil {
+			return err
+		}
 		prepared.system = session.Instructions
 		title, shortened := excerpt(strings.SplitN(submission.Message, "\n", 2)[0], 75)
 		if shortened {
@@ -241,7 +262,8 @@ func (s *Service) PrepareTurn(ctx context.Context, sessionID int64, submission S
 		}
 		row, err := tx.CreateAgentTurn(ctx, db.CreateAgentTurnParams{
 			SessionID: sessionID, Sequence: session.Version, ClientSubmissionID: submission.ClientSubmissionID,
-			Message: submission.Message, TimeZone: submission.TimeZone, Protocol: cfg.Protocol, Model: cfg.Model, CreatedAt: now.UnixMilli(),
+			Message: submission.Message, TimeZone: submission.TimeZone, Protocol: cfg.Client.Protocol, Model: cfg.Client.Model, CreatedAt: now.UnixMilli(),
+			ModelParametersJson: ptr(string(parameters)),
 		})
 		if err != nil {
 			return err
@@ -278,6 +300,11 @@ func turnFromRow(row db.AgentTurn) (Turn, error) {
 	turn := Turn{
 		ID: row.ID, Sequence: row.Sequence, ClientSubmissionID: row.ClientSubmissionID,
 		Message: row.Message, TimeZone: row.TimeZone, Status: row.Status, Protocol: row.Protocol, Model: row.Model, Error: row.ErrorMessage,
+	}
+	if row.ModelParametersJson != nil {
+		if err := json.Unmarshal([]byte(*row.ModelParametersJson), &turn.ModelParameters); err != nil {
+			return Turn{}, err
+		}
 	}
 	err := json.Unmarshal([]byte(row.StepsJson), &turn.Steps)
 	return turn, err

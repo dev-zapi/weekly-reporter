@@ -71,9 +71,13 @@ func (p *responsesStepProvider) RunStep(ctx context.Context, req StepRequest, em
 			return next(r)
 		}),
 	}, traceRequestOptions(ctx)...)
-	if _, isNull := temperatureJSON(req.Temperature); isNull && !req.OmitTemperature && !isOpenAIReasoningModel(p.cfg.Model) {
+	if _, isNull := temperatureJSON(req.Temperature); isNull && !req.OmitTemperature && req.ReasoningEffort == "" && !isOpenAIReasoningModel(p.cfg.Model) {
 		// JSON.stringify(NaN) === null：保持与 AI SDK 相同的 body 形状。
 		options = append(options, option.WithJSONSet("temperature", nil))
+	}
+
+	for key, value := range ReasoningFields(ProtocolOpenAI, req.ReasoningEffort) {
+		options = append(options, option.WithJSONSet(key, value))
 	}
 
 	client := openai.NewClient(options...)
@@ -248,7 +252,7 @@ func (p *responsesStepProvider) buildRequest(req StepRequest) (responses.Respons
 	}
 	reasoning := isOpenAIReasoningModel(p.cfg.Model)
 	if !reasoning {
-		if value, isNull := temperatureJSON(req.Temperature); !isNull && !req.OmitTemperature {
+		if value, isNull := temperatureJSON(req.Temperature); !isNull && !req.OmitTemperature && req.ReasoningEffort == "" {
 			body.Temperature = param.NewOpt(value.(float64))
 		}
 	}

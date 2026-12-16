@@ -24,7 +24,7 @@ CREATE TABLE agent_turns (
     steps_json TEXT NOT NULL DEFAULT '[]',
     error_message TEXT,
     created_at INTEGER NOT NULL,
-    finished_at INTEGER,
+    finished_at INTEGER, model_parameters_json TEXT,
     UNIQUE (session_id, sequence),
     UNIQUE (session_id, client_submission_id)
 );
@@ -39,6 +39,16 @@ CREATE TABLE "ai_config" (
 	"model_list_cached_at" integer,
 	"created_at" integer NOT NULL,
 	"updated_at" integer NOT NULL
+);
+
+CREATE TABLE ai_model_parameters (
+    protocol TEXT NOT NULL,
+    api_url TEXT NOT NULL,
+    model TEXT NOT NULL,
+    temperature REAL,
+    verified_efforts_json TEXT NOT NULL DEFAULT '[]',
+    enabled_efforts_json TEXT NOT NULL DEFAULT '[]',
+    PRIMARY KEY (protocol, api_url, model)
 );
 
 CREATE TABLE "ai_styles" (

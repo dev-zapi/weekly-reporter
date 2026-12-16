@@ -24,7 +24,8 @@ const (
 
 type StreamEvent struct {
 	engine.WireEvent
-	Receipt *ReadReceipt `json:"receipt,omitempty"`
+	Receipt         *ReadReceipt     `json:"receipt,omitempty"`
+	ModelParameters *ModelParameters `json:"modelParameters,omitempty"`
 }
 
 func (s *Service) RunTurn(prepared PreparedTurn, emit func(StreamEvent) error) {
@@ -41,7 +42,10 @@ func (s *Service) RunTurn(prepared PreparedTurn, emit func(StreamEvent) error) {
 	emitWire := func(event engine.WireEvent) error {
 		return emit(StreamEvent{WireEvent: event})
 	}
-	err := emitWire(engine.WireEvent{Type: "start", TurnID: &turn.ID, Protocol: &turn.Protocol, Model: &turn.Model})
+	err := emit(StreamEvent{
+		WireEvent:       engine.WireEvent{Type: "start", TurnID: &turn.ID, Protocol: &turn.Protocol, Model: &turn.Model},
+		ModelParameters: turn.ModelParameters,
+	})
 	if err == nil {
 		message, err = s.runModel(prepared, turn, emit)
 	}
@@ -87,6 +91,13 @@ func (s *Service) runModel(prepared PreparedTurn, turn *Turn, emit func(StreamEv
 	model := s.provider(prepared.model, []aiclient.Tool{eventTool}, aiclient.WithReplayOutputItems(true))
 	request := aiclient.StepRequest{
 		System: system, Messages: history, MaxOutputTokens: maxOutputTokens, OmitTemperature: true,
+	}
+	if parameters := turn.ModelParameters; parameters != nil {
+		request.ReasoningEffort = parameters.ReasoningEffort
+		if parameters.Temperature != nil {
+			request.OmitTemperature = false
+			request.Temperature = *parameters.Temperature
+		}
 	}
 	lastSave := s.now()
 	save := func() error {

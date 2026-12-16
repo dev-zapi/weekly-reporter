@@ -31,7 +31,9 @@ func (c *Client) generateResponses(ctx context.Context, req ObjectRequest) (stri
 			},
 		},
 	}
-	setTemperature(body, req.Temperature)
+	if !req.OmitTemperature {
+		setTemperature(body, req.Temperature)
+	}
 
 	base, err := c.baseURL(defaultOpenAIBaseURL)
 	if err != nil {

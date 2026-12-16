@@ -18,19 +18,20 @@ type AgentSession struct {
 }
 
 type AgentTurn struct {
-	ID                 int64   `json:"id"`
-	SessionID          int64   `json:"session_id"`
-	Sequence           int64   `json:"sequence"`
-	ClientSubmissionID string  `json:"client_submission_id"`
-	Message            string  `json:"message"`
-	TimeZone           string  `json:"time_zone"`
-	Status             string  `json:"status"`
-	Protocol           string  `json:"protocol"`
-	Model              string  `json:"model"`
-	StepsJson          string  `json:"steps_json"`
-	ErrorMessage       *string `json:"error_message"`
-	CreatedAt          int64   `json:"created_at"`
-	FinishedAt         *int64  `json:"finished_at"`
+	ID                  int64   `json:"id"`
+	SessionID           int64   `json:"session_id"`
+	Sequence            int64   `json:"sequence"`
+	ClientSubmissionID  string  `json:"client_submission_id"`
+	Message             string  `json:"message"`
+	TimeZone            string  `json:"time_zone"`
+	Status              string  `json:"status"`
+	Protocol            string  `json:"protocol"`
+	Model               string  `json:"model"`
+	StepsJson           string  `json:"steps_json"`
+	ErrorMessage        *string `json:"error_message"`
+	CreatedAt           int64   `json:"created_at"`
+	FinishedAt          *int64  `json:"finished_at"`
+	ModelParametersJson *string `json:"model_parameters_json"`
 }
 
 type AiConfig struct {
@@ -43,6 +44,15 @@ type AiConfig struct {
 	ModelListCachedAt *int64           `json:"model_list_cached_at"`
 	CreatedAt         int64            `json:"created_at"`
 	UpdatedAt         int64            `json:"updated_at"`
+}
+
+type AiModelParameter struct {
+	Protocol            string   `json:"protocol"`
+	ApiUrl              string   `json:"api_url"`
+	Model               string   `json:"model"`
+	Temperature         *float64 `json:"temperature"`
+	VerifiedEffortsJson string   `json:"verified_efforts_json"`
+	EnabledEffortsJson  string   `json:"enabled_efforts_json"`
 }
 
 type AiStyle struct {

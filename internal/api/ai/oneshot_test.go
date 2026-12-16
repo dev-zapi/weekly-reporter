@@ -148,8 +148,8 @@ func TestExpandSectionPrefersTemplateOverStyleOverride(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
 	}
-	if temperature := h.mock.lastRequest().Body["temperature"]; temperature != 0.4 {
-		t.Fatalf("temperature = %v, want 0.4 (technical, not concise)", temperature)
+	if temperature, sent := h.mock.lastRequest().Body["temperature"]; sent {
+		t.Fatalf("legacy style temperature was sent: %v", temperature)
 	}
 }
 
@@ -163,8 +163,8 @@ func TestExpandSectionFallsBackToDefaultWhenTemplateMissing(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
 	}
-	if temperature := h.mock.lastRequest().Body["temperature"]; temperature != 0.3 {
-		t.Fatalf("temperature = %v, want 0.3 (default)", temperature)
+	if temperature, sent := h.mock.lastRequest().Body["temperature"]; sent {
+		t.Fatalf("legacy style temperature was sent: %v", temperature)
 	}
 }
 
@@ -244,8 +244,8 @@ func TestUnifyStyleUsesStyleOverrideWhenNoTemplate(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
 	}
-	if temperature := h.mock.lastRequest().Body["temperature"]; temperature != 0.2 {
-		t.Fatalf("temperature = %v, want 0.2", temperature)
+	if temperature, sent := h.mock.lastRequest().Body["temperature"]; sent {
+		t.Fatalf("legacy style temperature was sent: %v", temperature)
 	}
 }
 
