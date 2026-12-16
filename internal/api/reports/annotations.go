@@ -83,10 +83,11 @@ func mountAnnotationRoutes(r chi.Router, deps Deps) {
 			return
 		}
 		var request struct {
-			ExpectedRevision int64                     `json:"expectedRevision"`
-			Anchor           *reportannotations.Target `json:"anchor"`
-			Resolve          bool                      `json:"resolve"`
-			Reply            *string                   `json:"reply"`
+			ExpectedRevision      int64                     `json:"expectedRevision"`
+			ExpectedFinalRevision *int64                    `json:"expectedFinalRevision"`
+			Anchor                *reportannotations.Target `json:"anchor"`
+			Resolve               bool                      `json:"resolve"`
+			Reply                 *string                   `json:"reply"`
 		}
 		if !decodeAnnotationBody(w, r, &request) {
 			return
@@ -95,7 +96,7 @@ func mountAnnotationRoutes(r chi.Router, deps Deps) {
 		if request.Resolve {
 			action = reportannotations.ResolveAndReanchorAction
 		}
-		result, err := service.Reanchor(r.Context(), scope.reportID, scope.audience, scope.number, reportannotations.Handling{
+		result, err := service.Reanchor(r.Context(), scope.reportID, scope.audience, scope.number, request.ExpectedFinalRevision, reportannotations.Handling{
 			ExpectedRevision: request.ExpectedRevision, Anchor: request.Anchor, Action: action, Reply: request.Reply,
 		}, author)
 		writeAnnotationResponse(w, http.StatusOK, result, err)
@@ -207,12 +208,14 @@ func writeAnnotationResponse(w http.ResponseWriter, status int, result any, err 
 		respond.JSON(w, status, result)
 	case errors.Is(err, reportannotations.ErrInvalidAudience), errors.Is(err, reportannotations.ErrEmptyBody),
 		errors.Is(err, reportannotations.ErrEmptyReply), errors.Is(err, reportannotations.ErrInvalidRevision),
-		errors.Is(err, reportannotations.ErrInvalidHandling):
+		errors.Is(err, reportannotations.ErrInvalidHandling), errors.Is(err, reportannotations.ErrInvalidFinalRevision):
 		respond.Error(w, http.StatusBadRequest, err.Error(), "INVALID_INPUT")
 	case errors.Is(err, reportannotations.ErrInvalidAnchor):
 		respond.Error(w, http.StatusBadRequest, err.Error(), "INVALID_ANCHOR")
 	case errors.Is(err, reportannotations.ErrAnchorConflict), errors.Is(err, reportannotations.ErrAmbiguousAnchor):
 		respond.Error(w, http.StatusConflict, err.Error(), "ANCHOR_CONFLICT")
+	case errors.Is(err, reportannotations.ErrFinalRevisionConflict):
+		respond.Error(w, http.StatusConflict, err.Error(), "FINAL_REVISION_CONFLICT")
 	case errors.Is(err, reportannotations.ErrRevisionConflict):
 		respond.Error(w, http.StatusConflict, err.Error(), "REVISION_CONFLICT")
 	case errors.Is(err, reportannotations.ErrStatusConflict), errors.Is(err, reportannotations.ErrSystemEntry):

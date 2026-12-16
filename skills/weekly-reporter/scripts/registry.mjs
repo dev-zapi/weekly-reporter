@@ -284,8 +284,8 @@ export const MODULES = [
       command('reopen', 'annotations', 'Reopen a resolved annotation', 'wrp annotations reopen <report-id> <A-number> --variant <audience> --expected-revision <n>', [
         annotationVariant, expectedAnnotationRevision,
       ], null, annotations.reopen),
-      command('re-anchor', 'annotations', 'Change the anchor and optionally resolve or reply', 'wrp annotations re-anchor <report-id> <A-number> --variant <audience> --expected-revision <n> --anchor <json> [--resolve] [--reply <text>]', [
-        annotationVariant, expectedAnnotationRevision, annotationAnchor,
+      command('re-anchor', 'annotations', 'Change the anchor and optionally resolve or reply', 'wrp annotations re-anchor <report-id> <A-number> --variant <audience> --expected-revision <n> --anchor <json> [--expected-final-revision <n>] [--resolve] [--reply <text>]', [
+        annotationVariant, expectedAnnotationRevision, annotationAnchor, expectedFinalRevision,
         flag('--resolve', 'boolean', 'also resolve the annotation'),
         flag('--reply', 'value', 'also append this reply'),
       ], null, annotations.reanchor),

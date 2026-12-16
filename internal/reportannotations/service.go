@@ -48,6 +48,7 @@ type Service struct {
 
 type finalScope struct {
 	variantID int64
+	revision  int64
 	blocks    []Block
 }
 
@@ -73,12 +74,12 @@ func readFinal(ctx context.Context, queries *db.Queries, reportID int64, audienc
 		if variant.FinalContent == nil || Normalize(*variant.FinalContent) == "" {
 			return finalScope{}, ErrMissingFinal
 		}
-		return finalScope{variant.ID, BuildBlocks(*variant.FinalContent)}, nil
+		return finalScope{variant.ID, variant.FinalRevision, BuildBlocks(*variant.FinalContent)}, nil
 	}
 	if audience == "personal" && (len(variants) == 0 || report.LegacyFinalRevision > 0) && Normalize(report.Content) != "" {
 		// Keep the legacy personal variant's synthetic identity until a real
 		// variant is materialized by source regeneration.
-		return finalScope{-reportID, BuildBlocks(report.Content)}, nil
+		return finalScope{-reportID, report.LegacyFinalRevision, BuildBlocks(report.Content)}, nil
 	}
 	return finalScope{}, ErrMissingFinal
 }

@@ -104,6 +104,18 @@ func TestAgentBatchConflictRollsBackEarlierChangesAndAllowsDiscard(t *testing.T)
 		t.Fatalf("expected an event edit and tag preview: %+v", proposed)
 	}
 
+	t.Run("overlapping changes use preview order", func(t *testing.T) {
+		// The first displayed operation renames the tag. That invalidates
+		// the event edit's preview. The reverse order would succeed because
+		// the tag preview tracks event content, not its importance flag.
+		agentRequest(t, router, http.MethodPost, path+"/pending-changes/confirm", pendingSelection(proposed), http.StatusConflict)
+		event := agentRequest(t, router, http.MethodGet, eventPath, "", http.StatusOK)
+		if !strings.Contains(event.Body.String(), `"tags":["rollout"]`) ||
+			!strings.Contains(event.Body.String(), `"isImportant":false`) {
+			t.Fatalf("overlapping batch did not roll back: %s", event.Body)
+		}
+	})
+
 	agentRequest(t, router, http.MethodPost, "/api/events", `{"content":"A newly tagged event #rollout"}`, http.StatusCreated)
 	agentRequest(t, router, http.MethodPost, path+"/pending-changes/confirm", pendingSelection(proposed), http.StatusConflict)
 	event := agentRequest(t, router, http.MethodGet, eventPath, "", http.StatusOK)

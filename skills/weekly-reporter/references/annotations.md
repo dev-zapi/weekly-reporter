@@ -43,7 +43,7 @@ wrp annotations add 31 --variant leadership --body 'Clarify the release date.' \
 wrp annotations reply 31 A2 --variant leadership --body 'The pilot launched Friday.'
 wrp annotations resolve 31 A2 --variant leadership --expected-revision 4
 wrp annotations reopen 31 A2 --variant leadership --expected-revision 5
-wrp annotations re-anchor 31 A2 --variant leadership --expected-revision 6 \
+wrp annotations re-anchor 31 A2 --variant leadership --expected-revision 6 --expected-final-revision 9 \
   --anchor '{"exact":"Pilot release on Friday"}' [--resolve] [--reply 'Updated the date.']
 ```
 
@@ -52,7 +52,10 @@ Supply an anchor as a JSON object. Use a Markdown quote in `exact`, with
 supply its `blockIndex` and `blockId` together from the reviewed location
 (`block.index` and `block.id`). To select part of that block, also pass
 `start` and `end` as Unicode code point offsets into its normalized text. The
-server validates the target against the current final.
+server validates the target against the current final. In Flow C, pass the
+successful save receipt’s `finalRevision` as `--expected-final-revision`. If
+the final changed, the server returns `409 FINAL_REVISION_CONFLICT` and the
+anchor and any combined actions require renewed review.
 
 Resolution, reopening, re-anchoring and deletion require the annotation's
 reviewed `revision` as `--expected-revision`. A standalone reply appends
