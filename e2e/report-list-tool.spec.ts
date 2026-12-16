@@ -2,6 +2,8 @@ import type { APIRequestContext, Page } from '@playwright/test'
 import { test, expect } from './generation-fixtures'
 import { scriptedInstruction } from './scripted-ai'
 
+test.use({ legacyGeneration: true })
+
 interface QueryFixture {
   reportIds: number[]
   adjacentReportId?: number

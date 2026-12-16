@@ -148,7 +148,6 @@ test('Preview edited anchors, then confirm one of two locations from the mobile 
 
     await page.setViewportSize({ width: 1500, height: 900 })
     await page.goto(`/edit/${reportID}?audience=leadership`)
-    await page.getByRole('button', { name: 'Report content' }).click()
     await page.getByRole('tab', { name: 'Edit final' }).click()
     const editor = page.locator('.milkdown .ProseMirror')
     await editor.fill('Orion went live.')

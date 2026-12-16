@@ -19,17 +19,20 @@ import (
 	"github.com/dev-zapi/weekly-reporter/internal/engine"
 )
 
-func Mount(r chi.Router, queries *db.Queries, provider engine.ProviderFactory) {
+func Mount(r chi.Router, queries *db.Queries, provider engine.ProviderFactory, legacyGeneration bool) {
 	h := handlers{service: systemagent.New(queries, provider)}
 	r.Group(func(r chi.Router) {
 		r.Use(workspaceAuth)
+		r.Get("/agent/reports/{reportID}/sources/{audience}", h.listFinalSources)
+		r.Get("/agent/reports/{reportID}/sources/{audience}/legacy/{proposalID}", h.legacyFinalSource)
+		if legacyGeneration {
+			return
+		}
 		r.Get("/agent/skills", h.skills)
 		r.Get("/agent/sessions", h.list)
 		r.Get("/agent/sessions/{sessionID}/proposals/{proposalID}", h.reviewProposal)
 		r.Post("/agent/sessions/{sessionID}/proposals/{proposalID}/accept", h.acceptProposal)
 		r.Post("/agent/sessions/{sessionID}/proposals/{proposalID}/reject", h.rejectProposal)
-		r.Get("/agent/reports/{reportID}/sources/{audience}", h.listFinalSources)
-		r.Get("/agent/reports/{reportID}/sources/{audience}/legacy/{proposalID}", h.legacyFinalSource)
 		r.Post("/agent/sessions", h.create)
 		r.Get("/agent/sessions/{sessionID}", h.history)
 		r.Patch("/agent/sessions/{sessionID}", h.updateSession)

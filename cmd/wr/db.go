@@ -19,7 +19,6 @@ import (
 //     （runDB 返回退出码，main 需要原样传递）；
 //   - serve 启动路径在打开数据库后调用 migrate.Verify(ctx, db)（即内嵌语料 +
 //     只读账本校验），返回错误即拒启（fail closed），启动路径不执行任何迁移 SQL；
-//   - 本文件只负责 migrate 子命令，`wr db new` 是切换后项，本票不实现。
 //
 // 退出码：0 成功；1 迁移或校验失败；2 用法错误。
 func runDB(args []string) int {
@@ -29,14 +28,16 @@ func runDB(args []string) int {
 // runDBWith 把输出与错误流抽出来，便于单测断言 CLI 语义（no-op / fail closed）。
 func runDBWith(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: wr db migrate")
+		fmt.Fprintln(stderr, "usage: wr db migrate | wr db agent-cutover status|rollback|resume")
 		return 2
 	}
 	switch args[0] {
 	case "migrate":
 		return runDBMigrate(stdout, stderr)
+	case "agent-cutover":
+		return runAgentCutover(args[1:], stdout, stderr)
 	default:
-		fmt.Fprintf(stderr, "unknown db subcommand %q (only \"migrate\" is supported)\n", args[0])
+		fmt.Fprintf(stderr, "unknown db subcommand %q\n", args[0])
 		return 2
 	}
 }

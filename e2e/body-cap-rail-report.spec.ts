@@ -52,9 +52,6 @@ async function seedReport(request: APIRequestContext): Promise<number> {
 
 async function openContent(page: Page, reportId: number, editable = false) {
   await page.goto(editable ? `/edit/${reportId}` : `/reports/${reportId}`)
-  if (editable) {
-    await page.getByRole('button', { name: 'Report content' }).click()
-  }
   await expect(primary(page)).toBeVisible()
   await expect(rail(page, RAIL_LABEL)).toBeVisible()
 }
@@ -107,30 +104,12 @@ test.describe('body-cap rail — report detail', () => {
     }
   })
 
-  test('surface 解禁：内容与 AI chat 满宽，generation 行宽控制不变', async ({ page, request }) => {
+  test('editing opens the uncapped report workspace with the Agent Dock', async ({ page, request }) => {
     const reportId = await seedReport(request)
     try {
       await page.setViewportSize({ width: 1920, height: 1000 })
-
-      // /edit defaults to AI chat.
       await page.goto(`/edit/${reportId}`)
-      const createHeading = page.getByRole('heading', { name: 'Create AI generation session' })
-      await expect(createHeading).toBeVisible()
-
-      const aiWidths = await readSurfaceWidths(page)
-      expect(aiWidths.main).toBeGreaterThan(1500)
-      expect(aiWidths.surface).toBeGreaterThan(1500)
-      expect(Math.abs(aiWidths.surface - aiWidths.main)).toBeLessThanOrEqual(1)
-
-      // The generation create panel keeps its own 760px centered measure.
-      const createPanelWidth = await createHeading.evaluate(
-        (el) => el.parentElement!.parentElement!.getBoundingClientRect().width,
-      )
-      expect(createPanelWidth).toBeLessThanOrEqual(761)
-      expect(createPanelWidth).toBeGreaterThan(700)
-
-      // Content mode shares the uncapped surface.
-      await page.getByRole('button', { name: 'Report content' }).click()
+      await expect(page.getByRole('button', { name: 'Open Agent Dock' })).toBeVisible()
       await expect(rail(page, RAIL_LABEL)).toBeVisible()
       const contentWidths = await readSurfaceWidths(page)
       expect(contentWidths.main).toBeGreaterThan(1500)

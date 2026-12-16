@@ -8,6 +8,11 @@ import (
 	"encoding/json"
 )
 
+type AgentCutover struct {
+	ID               int64 `json:"id"`
+	LegacyGeneration bool  `json:"legacy_generation"`
+}
+
 type AgentFinalDirectEdit struct {
 	ID            int64  `json:"id"`
 	ProposalID    int64  `json:"proposal_id"`

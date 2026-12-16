@@ -1,5 +1,5 @@
 SHELL := /bin/bash
-.PHONY: help dev dev-api dev-web web build test test-go lint migrate schema sqlc check-schema install uninstall start stop restart status logs clean
+.PHONY: help dev dev-api dev-web web build build-rollback test test-go lint migrate schema sqlc check-schema install uninstall start stop restart status logs clean
 
 SERVICE_NAME=weekly-reporter
 SERVICE_FILE=$(SERVICE_NAME).service
@@ -61,13 +61,20 @@ dev-web:
 # B7 起 web 目标真的跑 vite build（web/ 是 pnpm workspace 包，产物落 web/dist）。
 # dist 里的 .gitkeep 保证 `//go:embed all:dist` 在 fresh clone + `go build` 时也能编译。
 web:
-	pnpm -C web build
+	VITE_WR_LEGACY_REPORT_GENERATION=0 pnpm -C web build
 
 build: web
 	@mkdir -p bin
 	CGO_ENABLED=0 go build -trimpath -o $(BIN) \
 		-ldflags "$(LDFLAGS)" ./cmd/wr
 	@echo "built $(BIN) ($(COMMIT_HASH) $(BUILD_TIME))"
+
+# Build sequentially with the default release, since both variants embed web/dist.
+build-rollback:
+	VITE_WR_LEGACY_REPORT_GENERATION=1 pnpm -C web build
+	@mkdir -p bin
+	CGO_ENABLED=0 go build -trimpath -o bin/wr-rollback \
+		-ldflags "$(LDFLAGS) -X main.legacyReportGenerationBuild=true" ./cmd/wr
 
 install: build
 	@echo "Installing $(SERVICE_NAME) service..."

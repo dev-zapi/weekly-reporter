@@ -18,7 +18,7 @@ export interface ReportReviewGateProps {
   templateName: string | null
   aiStyle: string | null
   editable: boolean
-  onOpenGeneration: () => void
+  onOpenGeneration?: () => void
   onEditFinal: () => void
 }
 
@@ -122,7 +122,7 @@ export function ReportReviewGate({
         </div>
       </dl>
       <div className={styles.reviewActions}>
-        {editable && (
+        {editable && onOpenGeneration && (
           <button type="button" className={styles.gateButton} onClick={onOpenGeneration}>
             <MessageSquareText size={16} aria-hidden="true" />
             {hasFinal ? 'Review proposals in AI chat' : 'Open AI generation'}

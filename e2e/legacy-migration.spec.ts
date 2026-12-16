@@ -35,6 +35,27 @@ async function startLegacyApplication() {
       title, content, week_start, week_end, created_at, updated_at, score_status
     ) VALUES (?, ?, ?, ?, ?, ?, ?)`)
       .run('Pre-migration legacy report', 'Original legacy final', '2026-08-10', '2026-08-16', Date.now(), Date.now(), 'completed')
+    sqlite.exec(`
+      INSERT INTO reports (id, title, content, week_start, week_end, created_at, updated_at)
+      VALUES (2, 'Legacy report with proposal history', 'Original adopted version', '2026-08-17', '2026-08-23', 1, 1);
+      INSERT INTO report_variants (id, report_id, variant, source_draft, final_content, final_status, accepted_proposal_id, created_at, updated_at)
+      VALUES (1, 2, 'personal', 'Original report draft', 'Original adopted version', 'current', 1, 1, 1);
+      INSERT INTO generation_sessions (
+        id, report_id, report_variant_id, variant, title, status, source_revision, source_draft_snapshot,
+        source_overview, template_id, template_name, template_content, ai_style_key, ai_style_label,
+        ai_style_prompt, temperature, system_prompt, tool_rules, created_at, updated_at, archived_at
+      ) VALUES (
+        1, 2, 1, 'personal', 'Archived original conversation', 'archived', 1, 'Original report draft',
+        '{}', 'official-general', 'Original template', 'Original template body', 'formal', 'Formal',
+        '', '0.3', '', '', 1, 1, 2
+      );
+      INSERT INTO generation_turns (id, session_id, status, protocol, model, created_at, finished_at)
+      VALUES (1, 1, 'completed', 'openai-compatible', 'historical', 1, 1),
+        (2, 1, 'completed', 'openai-compatible', 'historical', 2, 2);
+      INSERT INTO generation_proposals (id, session_id, turn_id, content, summary, source_revision, status, created_at, accepted_at)
+      VALUES (1, 1, 1, 'Original adopted version', '[]', 1, 'accepted', 1, 1),
+        (2, 1, 2, 'Unadopted historical proposal', '[]', 1, 'pending', 2, NULL);
+    `)
     sqlite.prepare(`INSERT INTO ai_config (
       protocol, api_url, api_key, model, created_at, updated_at
     ) VALUES (?, ?, ?, ?, ?, ?)`)
@@ -96,7 +117,7 @@ async function startLegacyApplication() {
   }
 }
 
-test('启动预置旧版本数据库时保留 legacy 终版且不伪造会话或快照', async ({ request }) => {
+test('upgrades an older database while preserving the legacy final and archived proposal history', async ({ request }) => {
   // 单二进制下本用例的前置只有一次 `wr db migrate`（秒级），默认 30s 预算足够。
   const app = await startLegacyApplication()
   try {
@@ -116,10 +137,28 @@ test('启动预置旧版本数据库时保留 legacy 终版且不伪造会话或
       return (await response.json() as { content: string }).content
     }).toBe('Edited legacy final')
 
+    const migrated = await request.get(`${app.url}/api/reports/2`)
+    expect(migrated.ok()).toBe(true)
+    expect((await migrated.json()).variants).toEqual([
+      expect.objectContaining({ acceptedProposalId: 1, finalRevision: 1, finalContent: 'Original adopted version' }),
+    ])
+    const historicalSource = `${app.url}/api/agent/reports/2/sources/personal/legacy`
+    expect(await (await request.get(`${historicalSource}/1`)).json()).toMatchObject({
+      kind: 'legacy',
+      proposalId: 1,
+      sessionId: 1,
+      content: 'Original adopted version',
+      templateName: 'Original template',
+    })
+    expect((await request.get(`${historicalSource}/2`)).status()).toBe(404)
+    expect((await request.delete(`${app.url}/api/reports/2`)).status()).toBe(409)
+
     const database = new Database(path.join(app.root, 'data', 'weekly-reporter', 'reports.db'), { readonly: true })
-    expect(database.prepare('SELECT COUNT(*) AS count FROM report_variants').get()).toEqual({ count: 0 })
+    expect(database.prepare('SELECT COUNT(*) AS count FROM report_variants WHERE report_id = 1').get()).toEqual({ count: 0 })
     expect(database.prepare('SELECT COUNT(*) AS count FROM report_event_snapshots').get()).toEqual({ count: 0 })
-    expect(database.prepare('SELECT COUNT(*) AS count FROM generation_sessions').get()).toEqual({ count: 0 })
+    expect(database.prepare('SELECT COUNT(*) AS count FROM generation_sessions WHERE report_id = 1').get()).toEqual({ count: 0 })
+    expect(database.prepare('SELECT status, content FROM generation_proposals WHERE id = 2').get())
+      .toEqual({ status: 'pending', content: 'Unadopted historical proposal' })
     database.close()
   } finally {
     if (app.child.pid) process.kill(-app.child.pid, 'SIGKILL')

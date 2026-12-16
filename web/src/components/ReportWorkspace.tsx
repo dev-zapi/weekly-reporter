@@ -30,6 +30,7 @@ import { useAgentDockPage } from '@/app/agent/dock-context'
 import { WorkbenchLayout } from '@/components/WorkbenchLayout'
 import type { AudienceVariant, FinalStatus, Report, ReportVariant } from '@/lib/db/schema'
 import { EMPTY_SOURCE_DRAFT } from '@/lib/reports/source-draft'
+import { legacyReportGeneration } from '../report-generation-mode'
 import { formatSystemDate } from '@/lib/time-format'
 import styles from '@/components/report/report-workspace.module.css'
 
@@ -115,7 +116,7 @@ export function ReportWorkspace({
   const proposalId = positiveQueryID(searchParams.get('proposalId'))
   const proposalSessionId = positiveQueryID(searchParams.get('proposalSessionId'))
   const legacyProposalId = positiveQueryID(searchParams.get('legacyProposalId'))
-  const reviewingProposal = proposalId && proposalSessionId
+  const reviewingProposal = !legacyReportGeneration && Boolean(proposalId && proposalSessionId)
   const reviewOpen = Boolean(reviewingProposal || legacyProposalId)
   const annotationParam = searchParams.get('annotation')
   const citedAnnotation = annotationParam && /^A[1-9]\d*$/.test(annotationParam) ? annotationParam : undefined
@@ -131,7 +132,7 @@ export function ReportWorkspace({
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState<string | null>(null)
   const [editorKey, setEditorKey] = useState(0)
-  const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>(editable && !citedAnnotation && !reviewOpen ? 'ai' : 'content')
+  const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>(legacyReportGeneration && editable && !citedAnnotation && !reviewOpen ? 'ai' : 'content')
   const [pane, setPane] = useState<ContentPane>('final')
   const [saveConflict, setSaveConflict] = useState<string | null>(null)
   const [impactReceipt, setImpactReceipt] = useState<{ audience: AudienceVariant; revision: number; impact: AnnotationImpact } | null>(null)
@@ -156,18 +157,18 @@ export function ReportWorkspace({
       try {
         const [reportResponse, templateResponse, styleResponse] = await Promise.all([
           apiFetch(`/api/reports/${reportId}`),
-          apiFetch('/api/templates'),
-          apiFetch('/api/prompts/styles'),
+          legacyReportGeneration ? apiFetch('/api/templates') : undefined,
+          legacyReportGeneration ? apiFetch('/api/prompts/styles') : undefined,
         ])
         if (!reportResponse.ok) throw new Error('Report not found' + traceSuffix(reportResponse))
         const reportData = await reportResponse.json()
-        const templateData = await templateResponse.json()
-        const styleData = await styleResponse.json()
+        const templateData = await templateResponse?.json()
+        const styleData = await styleResponse?.json()
         if (cancelled) return
 
         const allTemplates = [
-          ...(templateData.official ?? []),
-          ...(templateData.user ?? []).map((item: { id: number; name: string; content: string; aiStyle?: string }) => ({
+          ...(templateData?.official ?? []),
+          ...(templateData?.user ?? []).map((item: { id: number; name: string; content: string; aiStyle?: string }) => ({
             ...item,
             id: `user-${item.id}`,
           })),
@@ -185,7 +186,7 @@ export function ReportWorkspace({
         setVariant(selectedAudience)
         setContent(initialVariant?.finalContent ?? initialVariant?.sourceDraft ?? '')
         setTemplates(allTemplates)
-        setStyles((styleData.styles ?? []).map((item: { key: string; label: string }) => ({ key: item.key, label: item.label })))
+        setStyles((styleData?.styles ?? []).map((item: { key: string; label: string }) => ({ key: item.key, label: item.label })))
       } catch (error) {
         toast.error(error instanceof Error ? error.message : 'Failed to load report')
       } finally {
@@ -309,7 +310,7 @@ export function ReportWorkspace({
   }
 
   async function deleteReport() {
-    if (!confirm('Delete this report? Related AI sessions, messages, and proposals will also be deleted.')) return
+    if (!confirm('Delete this report and its annotations and legacy generation history?')) return
     setBusy('delete')
     try {
       const response = await apiFetch(`/api/reports/${reportId}`, { method: 'DELETE' })
@@ -493,7 +494,7 @@ export function ReportWorkspace({
 
       <div className={styles.workspaceBar}>
         {audienceTabs}
-        {!reviewOpen && <div className={styles.modeTabs} role="group" aria-label="Report workspace mode">
+        {legacyReportGeneration && !reviewOpen && <div className={styles.modeTabs} role="group" aria-label="Report workspace mode">
           <button
             type="button"
             className={`${styles.modeTab} ${workspaceMode === 'content' ? styles.modeTabActive : ''}`}
@@ -520,7 +521,7 @@ export function ReportWorkspace({
           <div className={styles.inlineActions}>
             <Link className={styles.textButton} to={reviewPath}>Back to report content</Link>
           </div>
-          {proposalId && proposalSessionId ? (
+          {reviewingProposal && proposalId && proposalSessionId ? (
             <AgentProposalReview
               key={`${proposalSessionId}:${proposalId}:${variant}`}
               sessionId={proposalSessionId}
@@ -538,7 +539,7 @@ export function ReportWorkspace({
             />
           )}
         </div>
-      ) : workspaceMode === 'ai' ? (
+      ) : legacyReportGeneration && workspaceMode === 'ai' ? (
         <GenerationWorkspace
           key={`${reportId}-${variant}-${currentVariant.sourceRevision}`}
           reportId={reportId}
@@ -620,12 +621,12 @@ export function ReportWorkspace({
                       <p>
                         The source draft is a deterministic, read-only inventory of frozen evidence
                         for the {variantLabels[variant]} audience. It is not a candidate final.
-                        {editable
-                          ? ' Open AI generation to review a proposal before adoption.'
-                          : ' No final has been adopted for this audience.'}
+                        {editable && (legacyReportGeneration
+                          ? ' Open AI generation to review a proposal.'
+                          : ' Ask Agent to draft a proposal for this audience.')}
                       </p>
                       <div className={styles.noFinalActions}>
-                        {editable && (
+                        {legacyReportGeneration && editable && (
                           <button type="button" className={styles.primaryButton} onClick={() => setWorkspaceMode('ai')}>
                             <Plus size={16} aria-hidden="true" />
                             Open AI generation
@@ -735,7 +736,7 @@ export function ReportWorkspace({
               templateName={currentVariant.templateName}
               aiStyle={currentVariant.aiStyle}
               editable={editable}
-              onOpenGeneration={() => setWorkspaceMode('ai')}
+              onOpenGeneration={legacyReportGeneration ? () => setWorkspaceMode('ai') : undefined}
               onEditFinal={() => setPane('edit')}
             />
             <FinalSources key={currentVariant.id} variant={currentVariant} />

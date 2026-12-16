@@ -37,9 +37,10 @@ import (
 // Options 是路由装配所需的依赖。SPA 为 nil 时不注册静态回落（测试常用）。
 // Queries 是各业务域共用的 sqlc 查询集；serve 必须提供，域路由通过它读写库。
 type Options struct {
-	Auth    auth.Options
-	Queries *db.Queries
-	SPA     http.Handler
+	Auth                   auth.Options
+	Queries                *db.Queries
+	SPA                    http.Handler
+	LegacyReportGeneration bool
 	// HTTPClient 是采集域远端 provider 的 fetch 替身，也用于 settings/ai 的
 	// provider 探测；nil = http.DefaultClient。只给 httptest 打桩用，生产装配不传。
 	HTTPClient func(*http.Request) (*http.Response, error)
@@ -105,8 +106,8 @@ func NewRouter(opts Options) http.Handler {
 		// 重建与生成会话读面；生成本票同时注册 generate / turns / stop / accept /
 		// query-snapshots 五条写路由（引擎在 internal/engine）。静态段 preview /
 		// search 与更长的 generation-sessions 子路由都由 chi 原生优先匹配。
-		reportsapi.Mount(r, reportsapi.Deps{Queries: opts.Queries, NewStepProvider: opts.EngineProvider})
-		agentapi.Mount(r, opts.Queries, opts.EngineProvider)
+		reportsapi.Mount(r, reportsapi.Deps{Queries: opts.Queries, NewStepProvider: opts.EngineProvider, LegacyGeneration: opts.LegacyReportGeneration})
+		agentapi.Mount(r, opts.Queries, opts.EngineProvider, opts.LegacyReportGeneration)
 		// B6 的 e2e 造数面：POST/DELETE /e2e/fixtures（ADR-0029 原样移植）。它由
 		// E2E_FIXTURES=1 门控，auth/审计照常走上面 /api 的中间件链。同批其余 B6
 		// 路由（reports 与生成引擎）由另几张票注册。

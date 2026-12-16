@@ -2,6 +2,11 @@
 -- 来源：drizzle/ 迁移按 meta/_journal.json 顺序应用到空库后的最终态。
 -- sqlc 只能解析最终态建表语句；语料新增迁移后跑 make schema 重生成。
 
+CREATE TABLE agent_cutover (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    legacy_generation BOOLEAN NOT NULL DEFAULT FALSE
+);
+
 CREATE TABLE agent_final_direct_edits (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     proposal_id INTEGER NOT NULL REFERENCES agent_final_proposals(id),

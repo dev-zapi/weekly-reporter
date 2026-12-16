@@ -43,7 +43,8 @@ import (
 
 // Deps 是本域路由的数据依赖。
 type Deps struct {
-	Queries *db.Queries
+	Queries          *db.Queries
+	LegacyGeneration bool
 	// NewStepProvider 只给 httptest 注入生成引擎的 provider；nil = 三协议 adapter。
 	NewStepProvider engine.ProviderFactory
 }
@@ -61,6 +62,10 @@ func Mount(r chi.Router, deps Deps) {
 	r.Post("/reports/{id}/regenerate-source", regenerateSourceHandler(deps))
 	r.Post("/reports/{id}/generate", generateReportHandler(deps))
 	mountAnnotationRoutes(r, deps)
+
+	if !deps.LegacyGeneration {
+		return
+	}
 
 	// 生成会话的读面 + 新建/改名/归档。
 	r.Get("/reports/{id}/generation-sessions", listSessionsHandler(deps))

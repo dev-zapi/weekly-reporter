@@ -103,6 +103,11 @@ func runServe(args []string) error {
 	// ---------------------------------------------
 
 	queries := db.New(conn)
+	legacyGeneration := legacyReportGenerationBuild == "true"
+	if err := verifyGenerationMode(context.Background(), queries, legacyGeneration); err != nil {
+		return err
+	}
+
 	recoveredAt := time.Now().UnixMilli()
 	recoveryCtx := context.Background()
 	if err := queries.InImmediateTx(recoveryCtx, func(tx *db.Queries) error {
@@ -125,8 +130,9 @@ func runServe(args []string) error {
 			PasswordPath: cfg.AuthPath,
 			Store:        auth.QueriesStore{Queries: queries},
 		},
-		Queries: queries,
-		SPA:     spa,
+		Queries:                queries,
+		LegacyReportGeneration: legacyGeneration,
+		SPA:                    spa,
 	})
 
 	server := &http.Server{
@@ -145,4 +151,26 @@ func runServe(args []string) error {
 // 独立函数保留启动序列的形状：接线只改函数体、不动调用位置。
 func validateLedger(conn *sql.DB) error {
 	return migrate.Verify(context.Background(), conn)
+}
+
+// The migration ledger verifies schema compatibility. The cutover state also
+// ensures the chosen artifact matches the operating mode of this database.
+func verifyGenerationMode(ctx context.Context, queries *db.Queries, legacyBuild bool) error {
+	enabled, err := queries.LegacyReportGenerationEnabled(ctx)
+	if err != nil {
+		return fmt.Errorf("read Agent cutover state: %w", err)
+	}
+	if legacyBuild {
+		adopted, err := queries.HasEverAdoptedAgentProposal(ctx)
+		if err != nil {
+			return fmt.Errorf("check Agent adoption history: %w", err)
+		}
+		if adopted {
+			return errAgentSourceAlreadyAdopted
+		}
+	}
+	if legacyBuild != enabled {
+		return errors.New("binary does not match the database's generation mode; check wr db agent-cutover status")
+	}
+	return nil
 }

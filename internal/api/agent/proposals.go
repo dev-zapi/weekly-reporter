@@ -114,6 +114,8 @@ func writeProposalJSON(w http.ResponseWriter, data any, err error) {
 		errors.Is(err, reportannotations.ErrEmptyReply),
 		errors.Is(err, reportannotations.ErrInvalidRevision):
 		respond.Error(w, http.StatusConflict, err.Error(), "ANNOTATION_REVIEW_CONFLICT")
+	case errors.Is(err, systemagent.ErrAgentGenerationPaused):
+		respond.Error(w, http.StatusConflict, err.Error(), "AGENT_GENERATION_PAUSED")
 	case errors.Is(err, systemagent.ErrProposalReviewed):
 		respond.Error(w, http.StatusConflict, err.Error(), "PROPOSAL_ALREADY_REVIEWED")
 	default:

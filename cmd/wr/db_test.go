@@ -112,3 +112,43 @@ func TestRunDBRejectsUnknownSubcommand(t *testing.T) {
 		t.Fatalf("缺子命令应退出 2，实际 %d", code)
 	}
 }
+
+func TestAgentCutoverResumeInvalidatesEarlierFinalRevisionsOnce(t *testing.T) {
+	dataHome := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", dataHome)
+
+	var stdout, stderr bytes.Buffer
+	run := func(args ...string) string {
+		t.Helper()
+		stdout.Reset()
+		stderr.Reset()
+		if code := runDBWith(args, &stdout, &stderr); code != 0 {
+			t.Fatalf("wr db %v exited %d: %s", args, code, stderr.String())
+		}
+		return stdout.String()
+	}
+	run("migrate")
+	conn, err := sql.Open("sqlite", filepath.Join(dataHome, "weekly-reporter", "reports.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	if _, err := conn.Exec(`INSERT INTO reports (title, content, week_start, week_end, created_at, updated_at, legacy_final_revision)
+        VALUES ('Historical', 'Preserved final', '2026-07-12', '2026-07-18', 1, 1, 1)`); err != nil {
+		t.Fatal(err)
+	}
+
+	run("agent-cutover", "rollback")
+	for range 2 {
+		run("agent-cutover", "resume")
+	}
+
+	var content string
+	var revision int64
+	if err := conn.QueryRow("SELECT content, legacy_final_revision FROM reports").Scan(&content, &revision); err != nil {
+		t.Fatal(err)
+	}
+	if content != "Preserved final" || revision != 2 {
+		t.Fatalf("unexpected historical final after resume: %q at r%d", content, revision)
+	}
+}

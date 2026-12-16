@@ -50,6 +50,7 @@ var finalProposalTool = aiclient.Tool{
 
 var (
 	ErrAnnotationReviewConflict = errors.New("The reviewed annotations changed or an action cannot be applied. Review the updated annotations before adopting.")
+	ErrAgentGenerationPaused    = errors.New("Agent proposal adoption is paused during legacy generation.")
 	ErrProposalReviewed         = errors.New("The proposal has already been reviewed.")
 	errProposalLimit            = errors.New("Only one final proposal is allowed per turn.")
 	errWritingScope             = errors.New("Use the writing material receipt for this report and audience.")
@@ -308,6 +309,14 @@ func annotationReviewVersion(ledger []reportannotations.ProposalAnnotation) (str
 func (s *Service) AcceptProposal(ctx context.Context, sessionID, proposalID, expectedFinalRevision int64, expectedAnnotationReviewVersion string) (ProposalAdoption, error) {
 	var adoption ProposalAdoption
 	err := s.queries.InImmediateTx(ctx, func(tx *db.Queries) error {
+		legacy, err := tx.LegacyReportGenerationEnabled(ctx)
+		if err != nil {
+			return err
+		}
+		if legacy {
+			return ErrAgentGenerationPaused
+		}
+
 		row, err := tx.GetAgentFinalProposal(ctx, db.GetAgentFinalProposalParams{SessionID: sessionID, ID: proposalID})
 		if err != nil {
 			return err

@@ -10,6 +10,8 @@ import {
   readTracks,
 } from './body-cap-rail-helpers'
 
+test.use({ legacyGeneration: true })
+
 /**
  * body-cap rail 宽度契约 — AI 会话（ticket #150）。
  *
@@ -84,6 +86,18 @@ async function openAiSession(page: Page, reportId: number) {
 }
 
 test.describe('body-cap rail — AI generation session', () => {
+  test('the rollback report chat retains its centered creation panel on a wide viewport', async ({ page, reportId }) => {
+    await page.setViewportSize({ width: 1920, height: 1000 })
+    await page.goto(`/edit/${reportId}`)
+    const createHeading = page.getByRole('heading', { name: 'Create AI generation session' })
+    await expect(createHeading).toBeVisible()
+    const width = await createHeading.evaluate(
+      (element) => element.parentElement!.parentElement!.getBoundingClientRect().width,
+    )
+    expect(width).toBeGreaterThan(700)
+    expect(width).toBeLessThanOrEqual(761)
+  })
+
   test('封顶：≥1450 第一轨 ≤1000，提案面板 ≥380 且随视口增长', async ({ page, request, reportId, scenario }) => {
     await request.put('/api/settings/ai', {
       data: { protocol: 'openai-compatible', apiUrl: SCRIPTED_AI_URL, apiKey: 'e2e-scripted', model: 'e2e-scripted' },

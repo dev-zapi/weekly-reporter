@@ -4,13 +4,13 @@ import { existsSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { spawn, type ChildProcess } from 'node:child_process'
-import { wrBin } from './go-server'
+import { wrBin, wrRollbackBin } from './go-server'
 
-type WorkerFixtures = { appURL: string }
+type WorkerFixtures = { appURL: string; legacyGeneration: boolean }
 
-function runWr(args: string[], env: NodeJS.ProcessEnv): Promise<string> {
+export function runWr(args: string[], env: NodeJS.ProcessEnv, binary = wrBin): Promise<string> {
   return new Promise((resolve, reject) => {
-    const child = spawn(wrBin, args, { env, stdio: ['ignore', 'pipe', 'pipe'] })
+    const child = spawn(binary, args, { env, stdio: ['ignore', 'pipe', 'pipe'] })
     let output = ''
     child.stdout?.on('data', (chunk) => { output += chunk.toString() })
     child.stderr?.on('data', (chunk) => { output += chunk.toString() })
@@ -24,7 +24,8 @@ function runWr(args: string[], env: NodeJS.ProcessEnv): Promise<string> {
 
 /** Runs the generation acceptance seam in a worker-owned wr process and SQLite database. */
 export const test = base.extend<Record<never, never>, WorkerFixtures>({
-  appURL: [async ({}, use, workerInfo) => {
+  legacyGeneration: [false, { option: true, scope: 'worker' }],
+  appURL: [async ({ legacyGeneration }, use, workerInfo) => {
     const root = await mkdtemp(path.join(process.cwd(), `.e2e-worker-${process.pid}-${workerInfo.workerIndex}-`))
     const port = 3200 + workerInfo.workerIndex
     const env = {
@@ -36,9 +37,10 @@ export const test = base.extend<Record<never, never>, WorkerFixtures>({
       HOSTNAME: '127.0.0.1',
       WR_AUTH_DISABLED: '1',
     }
-    if (!existsSync(wrBin)) {
+    const binary = legacyGeneration ? wrRollbackBin : wrBin
+    if (!existsSync(wrBin) || !existsSync(binary)) {
       await rm(root, { recursive: true, force: true }).catch(() => undefined)
-      throw new Error(`${wrBin} not found — run \`make build\` first (the suite's main webServer does this automatically)`)
+      throw new Error('Missing wr binaries. Run make build-rollback && make build before using the worker fixture.')
     }
     let child!: ChildProcess
     let logs = ''
@@ -48,7 +50,8 @@ export const test = base.extend<Record<never, never>, WorkerFixtures>({
     // `.e2e-worker-*` 残骸。
     try {
       await runWr(['db', 'migrate'], env)
-      child = spawn(wrBin, ['serve'], {
+      if (legacyGeneration) await runWr(['db', 'agent-cutover', 'rollback'], env)
+      child = spawn(binary, ['serve'], {
         env,
         stdio: ['ignore', 'pipe', 'pipe'],
         detached: true,

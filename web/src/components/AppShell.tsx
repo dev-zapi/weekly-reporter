@@ -20,6 +20,7 @@ import { Settings } from './Settings'
 import { SyncAllSourcesButton } from './SyncAllSources'
 import { ThemeSwitcher } from './ThemeSwitcher'
 import { BUILD_TIME, COMMIT_HASH } from '@/lib/build-info'
+import { legacyReportGeneration } from '../report-generation-mode'
 import { getWeekPeriodRange } from '@/lib/periods'
 import { cn } from '@/lib/utils'
 import styles from './AppShell.module.css'
@@ -30,7 +31,7 @@ const PRIMARY_NAV = [
   { href: '/', label: 'Timeline', icon: Clock },
   { href: '/plans', label: 'Plans', icon: CalendarCheck },
   { href: '/reports', label: 'Reports', icon: FileText },
-  { href: '/agent', label: 'Agent', icon: MessageSquare },
+  ...(legacyReportGeneration ? [] : [{ href: '/agent', label: 'Agent', icon: MessageSquare }]),
 ] as const
 
 const LIBRARY_NAV = [
