@@ -1,8 +1,9 @@
 import { apiFetch, traceSuffix } from '@/lib/api-client'
 import type { GenerationStreamEvent } from '@/lib/generation/stream'
 
-export type Session = { id: number; title: string; version: number }
+export type Session = { id: number; title: string; version: number; archived: boolean }
 export type SessionPage = { sessions: Session[]; before?: number }
+export type SessionEdit = { title?: string; archived?: boolean }
 type Cursor = { id: number; eventTime: number }
 
 export type ReadReceipt = {

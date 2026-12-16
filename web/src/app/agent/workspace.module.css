@@ -19,11 +19,18 @@
 }
 
 .sessions {
+  display: grid;
+  gap: .5rem;
+  margin-bottom: 1rem;
+}
+
+.filters,
+.sessionLinks,
+.sessionActions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: .375rem;
-  margin-bottom: 1rem;
 }
 
 .sessions a {
@@ -64,6 +71,25 @@
   display: grid;
   align-content: start;
   gap: 1rem;
+}
+
+.sessionHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+}
+
+.sessionHeader h2 {
+  font-size: 1rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.sessionForm {
+  display: grid;
+  gap: .75rem;
 }
 
 .transcript {
