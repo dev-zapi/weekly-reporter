@@ -437,7 +437,7 @@
     display: block;
     position: fixed;
     z-index: 20;
-    inset-inline-end: 16px;
+    inset-inline-start: 16px;
     bottom: max(16px, env(safe-area-inset-bottom));
     padding: 9px 12px;
     box-shadow: 0 3px 10px rgb(0 0 0 / 18%);
@@ -450,7 +450,8 @@
   .ledger[data-sheet-open="true"] {
     display: block;
     position: fixed;
-    z-index: 21;
+    /* Keep the review sheet above the Agent Dock at the bottom of the viewport. */
+    z-index: 31;
     inset-inline: 0;
     bottom: 0;
     max-height: min(68dvh, 640px);
