@@ -12,8 +12,10 @@ import { Textarea } from '@/components/ui/textarea'
 import { formatSystemDateTime } from '@/lib/time-format'
 import { loadModelPreferences, modelPreferencesChanged, reasoningEffortLabels, type ModelPreferences, type ReasoningEffort } from '@/lib/model-parameters'
 import {
-  readTurnStream, sessionJSON, SessionRequestError, sessionResponse,
-  type History, type PageContext, type PendingChange, type ReadReceipt, type Session, type SessionEdit, type SessionPage, type StreamEvent, type Submission, type SyncReceipt, type Turn, type TurnModelParameters, type WriteReceipt,
+  proposalReviewURL, readTurnStream, sessionJSON, SessionRequestError, sessionResponse,
+  type History, type PageContext, type PendingChange, type ProposalRef, type ReadReceipt, type Session,
+  type SessionEdit, type SessionPage, type StreamEvent, type Submission, type SyncReceipt, type Turn,
+  type TurnModelParameters, type WriteReceipt,
 } from './api'
 import { AgentDockContext, type DockNavigation, type DockPage, type DockSource } from './dock-context'
 import { PendingChanges } from './pending-changes'
@@ -214,6 +216,7 @@ type LiveTurn = {
   receipts: ReadReceipt[]
   writeReceipts: WriteReceipt[]
   pendingChanges: number
+  proposal?: ProposalRef
   syncReceipt?: SyncReceipt
   activity: string
 }
@@ -570,6 +573,8 @@ function Conversation({ path, workspace, visible, pageContext, onCreate, onSessi
               {turn.steps.map((step, index) => step.syncReceipt
                 ? <SyncReceiptDetails key={index} value={step.syncReceipt} interrupted={turn.status === 'aborted'} />
                 : step.text && <Message key={index} speaker="Agent" text={step.text} />)}
+              {turn.steps.flatMap((step) => step.tools?.flatMap((tool) => tool.proposal ? [tool.proposal] : []) ?? [])
+                .map((proposal) => <ProposalLink key={proposal.id} proposal={proposal} />)}
               {turn.status === 'aborted' && !turn.error && <p className={styles.status}>Turn stopped.</p>}
               {turn.error && <p className={styles.status}>{turn.error}</p>}
             </article>
@@ -579,6 +584,7 @@ function Conversation({ path, workspace, visible, pageContext, onCreate, onSessi
               <Message speaker="You" text={live.message} />
               {live.model && <TurnModel model={live.model} protocol={live.protocol} parameters={live.modelParameters} />}
               {live.texts.map((text, index) => text && <Message key={index} speaker="Agent" text={text} />)}
+              {live.proposal && <ProposalLink proposal={live.proposal} />}
               {live.syncReceipt && <SyncReceiptDetails value={live.syncReceipt} />}
             </article>
           )}
@@ -682,6 +688,7 @@ function updateLiveTurn(turn: LiveTurn, event: StreamEvent): LiveTurn {
     case 'tool-call':
       return { ...turn, activity: 'Using a tool' }
     case 'tool-result': {
+      if (event.proposal) return { ...turn, proposal: event.proposal }
       if (event.pendingChange) return { ...turn, pendingChanges: turn.pendingChanges + 1 }
       const write = event.writeReceipt
       if (write && !turn.writeReceipts.some((receipt) => receipt.id === write.id)) {
@@ -704,6 +711,16 @@ function updateLiveTurn(turn: LiveTurn, event: StreamEvent): LiveTurn {
     default:
       return turn
   }
+}
+
+function ProposalLink({ proposal }: { proposal: ProposalRef }) {
+  return (
+    <p className={styles.receipt}>
+      <Link to={proposalReviewURL(proposal)}>
+        Review {proposal.audience} final proposal #{proposal.id}
+      </Link>
+    </p>
+  )
 }
 
 function TurnModel({ model, protocol, parameters }: { model: string; protocol?: string; parameters?: TurnModelParameters }) {

@@ -1,7 +1,9 @@
 package reportannotations
 
 import (
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 )
@@ -32,8 +34,9 @@ type Selector struct {
 }
 
 type Anchor struct {
-	Block    Block    `json:"block"`
-	Selector Selector `json:"selector"`
+	Block              Block    `json:"block"`
+	Selector           Selector `json:"selector"`
+	SectionFingerprint string   `json:"sectionFingerprint,omitempty"`
 }
 
 type Location struct {
@@ -64,13 +67,13 @@ func BuildAnchor(blocks []Block, target Target) (Anchor, error) {
 		if target.BlockIndex == nil || target.Start == nil || target.End == nil || target.Exact != "" {
 			return Anchor{}, ErrInvalidAnchor
 		}
-		return anchorFromRange(scope[0], *target.Start, *target.End, "text")
+		return anchorFromRange(blocks, scope[0], *target.Start, *target.End, "text")
 	}
 	if target.Exact == "" {
 		if target.BlockIndex == nil {
 			return Anchor{}, ErrInvalidAnchor
 		}
-		return anchorFromRange(scope[0], 0, len([]rune(scope[0].Text)), "block")
+		return anchorFromRange(blocks, scope[0], 0, len([]rune(scope[0].Text)), "block")
 	}
 
 	exact := renderQuote(target.Exact)
@@ -81,7 +84,7 @@ func BuildAnchor(blocks []Block, target Target) (Anchor, error) {
 		return Anchor{}, ErrInvalidAnchor
 	case 1:
 		location := locations[0]
-		return anchorFromRange(location.Block, location.Start, location.End, "text")
+		return anchorFromRange(blocks, location.Block, location.Start, location.End, "text")
 	default:
 		return Anchor{}, ErrAmbiguousAnchor
 	}
@@ -96,14 +99,15 @@ func renderQuote(raw string) string {
 	return Normalize(raw)
 }
 
-func anchorFromRange(block Block, start, end int, kind string) (Anchor, error) {
+func anchorFromRange(blocks []Block, block Block, start, end int, kind string) (Anchor, error) {
 	characters := []rune(block.Text)
 	if start < 0 || end <= start || end > len(characters) {
 		return Anchor{}, ErrInvalidAnchor
 	}
 	const contextWidth = 48
 	return Anchor{
-		Block: block,
+		Block:              block,
+		SectionFingerprint: duplicateSectionFingerprint(block, blocks),
 		Selector: Selector{
 			Kind:   kind,
 			Exact:  string(characters[start:end]),
@@ -136,17 +140,29 @@ func quoteLocations(blocks []Block, exact, prefix, suffix string) []Location {
 // Resolve derives a display location from the current final and preserves the saved anchor.
 func Resolve(anchor Anchor, blocks []Block) Resolution {
 	original := anchor.Block
-	var identical, sameSection []Block
+	var matching, sameSection []Block
 	for _, block := range blocks {
-		if block.ID == original.ID && block.Type == original.Type && block.Text == original.Text {
-			identical = append(identical, block)
+		if block.Type == original.Type && block.Text == original.Text {
+			matching = append(matching, block)
 			if sameHeadingPath(block.HeadingPath, original.HeadingPath) {
 				sameSection = append(sameSection, block)
 			}
 		}
 	}
 	if len(sameSection) > 0 {
-		identical = sameSection
+		matching = sameSection
+	}
+	if len(matching) > 1 && (anchor.SectionFingerprint == "" ||
+		anchor.SectionFingerprint != duplicateSectionFingerprint(original, blocks)) {
+		// An occurrence number can pass to a newly inserted duplicate. Use it
+		// only when the section still matches the one explicitly anchored.
+		return locateQuote(matching, anchor.Selector)
+	}
+	var identical []Block
+	for _, block := range matching {
+		if block.ID == original.ID {
+			identical = append(identical, block)
+		}
 	}
 	if len(identical) == 1 {
 		if match := locateQuote(identical, anchor.Selector); match.State != "" {
@@ -180,6 +196,23 @@ func Resolve(anchor Anchor, blocks []Block) Resolution {
 		return Resolution{State: "edited", Candidates: nearby}
 	}
 	return Resolution{State: "lost"}
+}
+
+func duplicateSectionFingerprint(original Block, blocks []Block) string {
+	var section []string
+	copies := 0
+	for _, block := range blocks {
+		if sameHeadingPath(block.HeadingPath, original.HeadingPath) {
+			section = append(section, block.ID)
+			if block.Type == original.Type && block.Text == original.Text {
+				copies++
+			}
+		}
+	}
+	if copies < 2 {
+		return ""
+	}
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(section, "\n"))))
 }
 
 func wholeBlock(block Block) Location {

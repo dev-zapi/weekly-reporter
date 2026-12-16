@@ -138,7 +138,7 @@ export function ReportReviewGate({
       <p className={styles.reviewNote}>
         {hasFinal
           ? acceptedProposalId
-            ? 'Acceptance and regeneration are recorded in the AI generation session.'
+            ? 'Open adopted final sources to see the proposal and its writing record.'
             : 'This final was saved directly by the user; no proposal was adopted.'
           : 'Adoption stays unavailable until a final exists. The source draft cannot be adopted on its own.'}
       </p>

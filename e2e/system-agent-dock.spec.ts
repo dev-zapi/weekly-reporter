@@ -19,11 +19,11 @@ test('carries the timeline Dock session and unsent draft into the workspace and 
   await expect(message).toBeFocused()
   await message.fill(scriptedInstruction(requestText, {
     steps: [
-      { kind: 'stream', toolCalls: [timelineRead], requiredSystem: ['"page":"timeline"'] },
+      { kind: 'stream', toolCalls: [timelineRead], requiredRequestText: ['"page":"timeline"'] },
       { kind: 'stream', requiredToolOutput: ['events.list'], text: 'I checked yesterday’s timeline.' },
-      { kind: 'stream', toolCalls: [timelineRead], requiredToolOutput: ['events.list'], excludedSystem: ['Current page hints'] },
+      { kind: 'stream', toolCalls: [timelineRead], requiredToolOutput: ['events.list'], forbiddenRequestText: ['Current page hints'] },
       { kind: 'stream', requiredToolOutput: ['events.list'], text: 'I checked the same timeline task again.' },
-      { kind: 'stream', requiredSystem: ['"page":"timeline"'], text: 'This reply is still running.', waitForCancel: true },
+      { kind: 'stream', requiredRequestText: ['"page":"timeline"'], text: 'This reply is still running.', waitForCancel: true },
     ],
   }))
   const stream = page.waitForResponse((response) => response.url().endsWith('/turns') && response.request().method() === 'POST')
@@ -90,18 +90,18 @@ test('uses the selected plan and report audience in one session and follows an e
     const draft = scriptedInstruction(requestText, {
       steps: [
         {
-          kind: 'stream', requiredSystem: ['"page":"plans"', `"itemId":${itemId}`, `"startDate":"${startDate}"`],
+          kind: 'stream', requiredRequestText: ['"page":"plans"', `"itemId":${itemId}`, `"startDate":"${startDate}"`],
           toolCalls: [{ name: 'plans', arguments: { operation: 'get', params: { id: itemId } } }],
         },
         { kind: 'stream', requiredToolOutput: [planText], text: 'I checked the selected plan item.' },
         {
-          kind: 'stream', requiredSystem: ['"page":"reports"', `"reportId":${reportId}`, '"audience":"personal"'],
-          excludedSystem: ['"page":"plans"'],
+          kind: 'stream', requiredRequestText: ['"page":"reports"', `"reportId":${reportId}`, '"audience":"personal"'],
+          forbiddenRequestText: ['"page":"plans"'],
           toolCalls: [{ name: 'reports', arguments: { operation: 'get', params: { id: reportId, audience: 'personal' } } }],
         },
         { kind: 'stream', requiredToolOutput: ['reports.get', reportTitle], text: 'I checked the personal report.' },
         {
-          kind: 'stream', requiredSystem: ['"page":"reports"', 'explicit target in the current user message takes precedence'],
+          kind: 'stream', requiredRequestText: ['"page":"reports"', 'explicit target in the current user message takes precedence'],
           toolCalls: [timelineRead],
         },
         { kind: 'stream', requiredToolOutput: ['events.list'], text: 'I checked the timeline you specified.' },
@@ -168,8 +168,8 @@ test('checks evidence in a blank workspace and asks where an ambiguous update be
   await page.getByRole('textbox', { name: 'Message' }).fill(scriptedInstruction(requestText, {
     steps: [
       {
-        kind: 'stream', excludedSystem: ['Current page hints'],
-        requiredSystem: ['use read-only queries', 'ask a focused question'],
+        kind: 'stream', forbiddenRequestText: ['Current page hints'],
+        requiredRequestText: ['use read-only queries', 'ask a focused question'],
         toolCalls: [timelineRead],
       },
       {

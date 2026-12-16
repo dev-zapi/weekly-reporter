@@ -24,6 +24,11 @@ func Mount(r chi.Router, queries *db.Queries, provider engine.ProviderFactory) {
 	r.Group(func(r chi.Router) {
 		r.Use(workspaceAuth)
 		r.Get("/agent/sessions", h.list)
+		r.Get("/agent/sessions/{sessionID}/proposals/{proposalID}", h.reviewProposal)
+		r.Post("/agent/sessions/{sessionID}/proposals/{proposalID}/accept", h.acceptProposal)
+		r.Post("/agent/sessions/{sessionID}/proposals/{proposalID}/reject", h.rejectProposal)
+		r.Get("/agent/reports/{reportID}/sources/{audience}", h.listFinalSources)
+		r.Get("/agent/reports/{reportID}/sources/{audience}/legacy/{proposalID}", h.legacyFinalSource)
 		r.Post("/agent/sessions", h.create)
 		r.Get("/agent/sessions/{sessionID}", h.history)
 		r.Patch("/agent/sessions/{sessionID}", h.updateSession)
@@ -244,7 +249,7 @@ func writeError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		respond.Error(w, http.StatusNotFound, "Agent session or turn not found.", "AGENT_NOT_FOUND")
-	case errors.Is(err, systemagent.ErrSubmissionConflict), errors.Is(err, systemagent.ErrConflict), errors.Is(err, systemagent.ErrArchivedSession):
+	case errors.Is(err, systemagent.ErrSubmissionConflict), errors.Is(err, systemagent.ErrConflict), errors.Is(err, systemagent.ErrArchivedSession), errors.Is(err, systemagent.ErrAdoptedSession):
 		respond.Error(w, http.StatusConflict, err.Error(), "AGENT_CONFLICT")
 	case errors.Is(err, systemagent.ErrInvalidInput), errors.Is(err, systemagent.ErrInvalidPageContext), errors.Is(err, systemagent.ErrInvalidSessionEdit):
 		respond.Error(w, http.StatusBadRequest, err.Error(), "INVALID_AGENT_INPUT")

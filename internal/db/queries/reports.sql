@@ -60,7 +60,7 @@ DELETE FROM reports WHERE id = ?;
 -- name: ListReportVariantsForReportRoutes :many
 SELECT id, report_id, variant, source_draft, final_content, final_status, template_id, template_name,
        template_content, CAST(structure_completeness_rule AS BLOB) AS structure_completeness_rule,
-       ai_style, accepted_proposal_id, source_revision, final_revision, created_at, updated_at
+       ai_style, accepted_proposal_id, agent_proposal_id, source_revision, final_revision, created_at, updated_at
 FROM report_variants
 WHERE (sqlc.arg('id_filter') = 0 OR id = sqlc.arg('id'))
   AND (sqlc.arg('report_filter') = 0 OR report_id = sqlc.arg('report_id'));
@@ -92,7 +92,9 @@ SET final_content = sqlc.arg('final_content'),
     template_name = COALESCE(sqlc.narg('template_name'), template_name),
     template_content = COALESCE(sqlc.narg('template_content'), template_content),
     ai_style = COALESCE(sqlc.narg('ai_style'), ai_style),
-    accepted_proposal_id = COALESCE(sqlc.narg('accepted_proposal_id'), accepted_proposal_id)
+    accepted_proposal_id = COALESCE(sqlc.narg('accepted_proposal_id'), accepted_proposal_id),
+    agent_proposal_id = CASE WHEN sqlc.narg('accepted_proposal_id') IS NOT NULL THEN NULL
+        ELSE COALESCE(sqlc.narg('agent_proposal_id'), agent_proposal_id) END
 WHERE id = sqlc.arg('id')
 RETURNING final_revision;
 

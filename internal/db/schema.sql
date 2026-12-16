@@ -2,6 +2,33 @@
 -- 来源：drizzle/ 迁移按 meta/_journal.json 顺序应用到空库后的最终态。
 -- sqlc 只能解析最终态建表语句；语料新增迁移后跑 make schema 重生成。
 
+CREATE TABLE agent_final_direct_edits (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    proposal_id INTEGER NOT NULL REFERENCES agent_final_proposals(id),
+    final_revision INTEGER NOT NULL,
+    content TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    UNIQUE (proposal_id, final_revision)
+);
+
+CREATE TABLE agent_final_proposals (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id INTEGER NOT NULL REFERENCES agent_sessions(id) ON DELETE CASCADE,
+    turn_id INTEGER NOT NULL UNIQUE REFERENCES agent_turns(id) ON DELETE CASCADE,
+    writing_material_id INTEGER NOT NULL REFERENCES agent_writing_materials(id) ON DELETE CASCADE,
+    report_id INTEGER NOT NULL,
+    variant_id INTEGER NOT NULL,
+    audience TEXT NOT NULL CHECK (audience IN ('leadership', 'personal')),
+    source_revision INTEGER NOT NULL,
+    content TEXT NOT NULL,
+    summary_json TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'accepted', 'rejected')),
+    created_at INTEGER NOT NULL,
+    reviewed_at INTEGER,
+    adopted_baseline_content TEXT,
+    adoption_receipt_json TEXT
+);
+
 CREATE TABLE agent_pending_changes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     turn_id INTEGER NOT NULL REFERENCES agent_turns(id) ON DELETE CASCADE,
@@ -385,7 +412,7 @@ CREATE TABLE "report_variants" (
 	"source_revision" integer DEFAULT 1 NOT NULL,
 	"created_at" integer NOT NULL,
 	"updated_at" integer NOT NULL
-, "accepted_proposal_id" integer, "structure_completeness_rule" text, final_revision INTEGER NOT NULL DEFAULT 0);
+, "accepted_proposal_id" integer, "structure_completeness_rule" text, final_revision INTEGER NOT NULL DEFAULT 0, agent_proposal_id INTEGER REFERENCES agent_final_proposals(id));
 
 CREATE TABLE "reports" (
 	"id" integer PRIMARY KEY AUTOINCREMENT NOT NULL,
@@ -441,6 +468,10 @@ BEGIN
     SET modified = TRUE
     WHERE operation = 'events.create' AND resource_id = OLD.id AND NOT modified;
 END;
+
+CREATE INDEX agent_final_proposals_report ON agent_final_proposals(report_id, audience, status);
+
+CREATE INDEX agent_final_proposals_session ON agent_final_proposals(session_id, report_id, audience, source_revision);
 
 CREATE UNIQUE INDEX agent_turns_active_session ON agent_turns(session_id) WHERE status = 'running';
 

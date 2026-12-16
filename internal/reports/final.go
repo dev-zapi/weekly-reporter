@@ -25,15 +25,21 @@ type SaveFinalInput struct {
 	Template               *TemplateSelection
 	AIStyleKey             *string
 	UpdatedAt              int64
+
+	// Agent adoption binds the final to the exact variant and a new source.
+	AdoptedVariantID int64
+	AgentProposalID  *int64
 }
 
 type SavedFinal struct {
+	BaselineContent  string
 	Variant          *VariantJSON
 	LegacyReport     *ReportJSON
 	AnnotationImpact reportannotations.Impact
 }
 
 type FinalImpactPreview struct {
+	BaselineContent  string                   `json:"-"`
 	FinalRevision    int64                    `json:"finalRevision"`
 	AnnotationImpact reportannotations.Impact `json:"annotationImpact"`
 }
@@ -51,6 +57,9 @@ func loadFinalWriteScope(ctx context.Context, tx *db.Queries, input SaveFinalInp
 		return finalWriteScope{}, err
 	}
 	var scope finalWriteScope
+	if input.AdoptedVariantID != 0 && (existing == nil || input.AdoptedVariantID != existing.ID) {
+		return finalWriteScope{}, ErrSourceRevisionConflict
+	}
 	if existing == nil {
 		if input.Audience != "personal" {
 			return finalWriteScope{}, ErrVariantNotFound
@@ -81,72 +90,106 @@ func loadFinalWriteScope(ctx context.Context, tx *db.Queries, input SaveFinalInp
 func PreviewFinalImpact(ctx context.Context, queries *db.Queries, input SaveFinalInput) (FinalImpactPreview, error) {
 	var result FinalImpactPreview
 	err := queries.InTx(ctx, func(tx *db.Queries) error {
-		scope, err := loadFinalWriteScope(ctx, tx, input)
-		if err != nil {
-			return err
-		}
-		result.FinalRevision = scope.revision
-		result.AnnotationImpact, err = reportannotations.CompareFinals(ctx, tx, scope.variantID, scope.content, input.Content)
+		var err error
+		result, err = PreviewFinalImpactInTx(ctx, tx, input)
 		return err
 	})
 	return result, err
+}
+
+func PreviewFinalImpactInTx(ctx context.Context, tx *db.Queries, input SaveFinalInput) (FinalImpactPreview, error) {
+	scope, err := loadFinalWriteScope(ctx, tx, input)
+	if err != nil {
+		return FinalImpactPreview{}, err
+	}
+	impact, err := reportannotations.CompareFinals(ctx, tx, scope.variantID, scope.content, input.Content)
+	return FinalImpactPreview{FinalRevision: scope.revision, BaselineContent: scope.content, AnnotationImpact: impact}, err
 }
 
 // SaveFinal saves an audience's final and any legacy session side effects atomically.
 func SaveFinal(ctx context.Context, queries *db.Queries, input SaveFinalInput) (SavedFinal, error) {
 	var result SavedFinal
 	err := queries.InImmediateTx(ctx, func(tx *db.Queries) error {
-		scope, err := loadFinalWriteScope(ctx, tx, input)
-		if err != nil {
-			return err
-		}
-		result.AnnotationImpact, err = reportannotations.CompareFinals(ctx, tx, scope.variantID, scope.content, input.Content)
-		if err != nil {
-			return err
-		}
-		existing := scope.variant
-		if existing == nil {
-			updated, err := tx.UpdateReportLegacyFinal(ctx, db.UpdateReportLegacyFinalParams{
-				ID: input.ReportID, Content: input.Content, UpdatedAt: input.UpdatedAt,
-			})
-			if err != nil {
-				return err
-			}
-			legacy := ReportToJSON(updated)
-			result.LegacyReport = &legacy
-			return nil
-		}
-
-		params := db.WriteReportVariantFinalParams{
-			ID:           existing.ID,
-			FinalContent: &input.Content,
-			AiStyle:      input.AIStyleKey,
-			UpdatedAt:    input.UpdatedAt,
-		}
-		if input.Template != nil {
-			params.TemplateID = &input.Template.ID
-			params.TemplateName = &input.Template.Name
-			params.TemplateContent = &input.Template.Content
-		}
-		if _, err := tx.WriteReportVariantFinal(ctx, params); err != nil {
-			return err
-		}
-		if input.Audience == "personal" {
-			if _, err := tx.UpdateReportContentForReportRoutes(ctx, db.UpdateReportContentForReportRoutesParams{
-				ID: input.ReportID, Content: input.Content, UpdatedAt: input.UpdatedAt,
-			}); err != nil {
-				return err
-			}
-		}
-		if existing.AcceptedProposalID != nil {
-			if err := recordDirectEditAfterAcceptedProposal(ctx, tx, input, *existing.AcceptedProposalID); err != nil {
-				return err
-			}
-		}
-		result.Variant, err = GetReportVariant(ctx, tx, input.ReportID, input.Audience)
+		var err error
+		result, err = SaveFinalInTx(ctx, tx, input)
 		return err
 	})
 	return result, err
+}
+
+// SaveFinalInTx is the shared writer for direct saves and Agent adoption.
+// The caller owns the immediate transaction and any additional adoption writes.
+func SaveFinalInTx(ctx context.Context, tx *db.Queries, input SaveFinalInput) (SavedFinal, error) {
+	scope, err := loadFinalWriteScope(ctx, tx, input)
+	if err != nil {
+		return SavedFinal{}, err
+	}
+	impact, err := reportannotations.CompareFinals(ctx, tx, scope.variantID, scope.content, input.Content)
+	if err != nil {
+		return SavedFinal{}, err
+	}
+	result := SavedFinal{AnnotationImpact: impact, BaselineContent: scope.content}
+	existing := scope.variant
+	if existing == nil {
+		updated, err := tx.UpdateReportLegacyFinal(ctx, db.UpdateReportLegacyFinalParams{
+			ID: input.ReportID, Content: input.Content, UpdatedAt: input.UpdatedAt,
+		})
+		if err != nil {
+			return SavedFinal{}, err
+		}
+		legacy := ReportToJSON(updated)
+		result.LegacyReport = &legacy
+		return result, nil
+	}
+
+	params := db.WriteReportVariantFinalParams{
+		ID:              existing.ID,
+		FinalContent:    &input.Content,
+		AiStyle:         input.AIStyleKey,
+		AgentProposalID: input.AgentProposalID,
+		UpdatedAt:       input.UpdatedAt,
+	}
+	if input.Template != nil {
+		params.TemplateID = &input.Template.ID
+		params.TemplateName = &input.Template.Name
+		params.TemplateContent = &input.Template.Content
+	}
+	finalRevision, err := tx.WriteReportVariantFinal(ctx, params)
+	if err != nil {
+		return SavedFinal{}, err
+	}
+	if input.Audience == "personal" {
+		if _, err := tx.UpdateReportContentForReportRoutes(ctx, db.UpdateReportContentForReportRoutesParams{
+			ID: input.ReportID, Content: input.Content, UpdatedAt: input.UpdatedAt,
+		}); err != nil {
+			return SavedFinal{}, err
+		}
+	}
+	if input.AgentProposalID == nil {
+		if err := recordDirectEdit(ctx, tx, input, existing, finalRevision); err != nil {
+			return SavedFinal{}, err
+		}
+	}
+	result.Variant, err = GetReportVariant(ctx, tx, input.ReportID, input.Audience)
+	return result, err
+}
+
+func recordDirectEdit(ctx context.Context, tx *db.Queries, input SaveFinalInput, existing *VariantJSON, revision int64) error {
+	if existing.AgentProposalID != nil {
+		source, err := tx.GetAdoptedAgentFinalProposal(ctx, db.GetAdoptedAgentFinalProposalParams{
+			ID: *existing.AgentProposalID, VariantID: existing.ID, ReportID: input.ReportID, Audience: input.Audience,
+		})
+		if err != nil {
+			return err
+		}
+		return tx.RecordAgentFinalDirectEdit(ctx, db.RecordAgentFinalDirectEditParams{
+			ProposalID: source.ID, FinalRevision: revision, Content: input.Content, CreatedAt: input.UpdatedAt,
+		})
+	}
+	if existing.AcceptedProposalID != nil {
+		return recordDirectEditAfterAcceptedProposal(ctx, tx, input, *existing.AcceptedProposalID)
+	}
+	return nil
 }
 
 // recordDirectEditAfterAcceptedProposal appends the edit to the accepted

@@ -59,6 +59,7 @@ type VariantJSON struct {
 	StructureCompletenessRule json.RawMessage `json:"structureCompletenessRule"`
 	AiStyle                   *string         `json:"aiStyle"`
 	AcceptedProposalID        *int64          `json:"acceptedProposalId"`
+	AgentProposalID           *int64          `json:"agentProposalId,omitempty"`
 	SourceRevision            int64           `json:"sourceRevision"`
 	CreatedAt                 string          `json:"createdAt"`
 	UpdatedAt                 string          `json:"updatedAt"`
@@ -81,6 +82,7 @@ func VariantsToJSON(rows []db.ListReportVariantsForReportRoutesRow) []VariantJSO
 			StructureCompletenessRule: jsonColumn(row.StructureCompletenessRule),
 			AiStyle:                   row.AiStyle,
 			AcceptedProposalID:        row.AcceptedProposalID,
+			AgentProposalID:           row.AgentProposalID,
 			SourceRevision:            row.SourceRevision,
 			CreatedAt:                 jsdate.ISOStringFromUnix(row.CreatedAt),
 			UpdatedAt:                 jsdate.ISOStringFromUnix(row.UpdatedAt),

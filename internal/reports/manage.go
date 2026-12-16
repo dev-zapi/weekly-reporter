@@ -199,7 +199,11 @@ func CheckDeletable(ctx context.Context, tx *db.Queries, reportID int64) error {
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	return nil
+	adopted, err := tx.HasAdoptedAgentProposalForReport(ctx, reportID)
+	if err == nil && adopted {
+		return ErrAcceptedReportAuditRequired
+	}
+	return err
 }
 
 func Delete(ctx context.Context, q *db.Queries, reportID int64) error {

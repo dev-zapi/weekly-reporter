@@ -44,18 +44,21 @@ test('opens writing material and confirms source regeneration in the Agent works
               arguments: { operation: 'regenerate_source', params: { id }, reason: 'Refresh the source drafts.' },
             },
           ] },
-          {
-            kind: 'stream',
-            text: 'The report source refresh is ready for review.',
-            requiredToolOutput: ['Externally published release outcomes.', 'reports.read_writing_inputs', 'reports.regenerate_source'],
-          },
         ],
+        writingSteps: [{
+          kind: 'stream',
+          text: 'I checked the leadership writing inputs.',
+          requiredRequestText: ['"audience":"leadership"', '"emptySourceDraft":true'],
+          forbiddenRequestText: ['Externally published release outcomes.', 'reports.regenerate_source'],
+        }],
       },
     ))
     await page.getByRole('button', { name: 'Send', exact: true }).click()
-    await expect(page.getByText('The report source refresh is ready for review.')).toBeVisible()
+    await expect(page.getByText('I checked the leadership writing inputs.')).toBeVisible()
 
     await page.reload()
+    await page.getByText('query_report_content', { exact: true }).click()
+    await expect(page.getByText(/Externally published release outcomes\./)).toBeVisible()
     await page.getByText('reports.read_writing_inputs', { exact: true }).click()
     await expect(page.getByText(/"template": \{/)).toContainText('"emptySourceDraft": true')
     await expect(page.getByText(/"template": \{/)).toContainText('"official-general"')

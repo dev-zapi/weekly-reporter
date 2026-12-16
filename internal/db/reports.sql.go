@@ -1024,7 +1024,7 @@ func (q *Queries) ListReportSnapshotsForReportRoutes(ctx context.Context, arg Li
 const listReportVariantsForReportRoutes = `-- name: ListReportVariantsForReportRoutes :many
 SELECT id, report_id, variant, source_draft, final_content, final_status, template_id, template_name,
        template_content, CAST(structure_completeness_rule AS BLOB) AS structure_completeness_rule,
-       ai_style, accepted_proposal_id, source_revision, final_revision, created_at, updated_at
+       ai_style, accepted_proposal_id, agent_proposal_id, source_revision, final_revision, created_at, updated_at
 FROM report_variants
 WHERE (?1 = 0 OR id = ?2)
   AND (?3 = 0 OR report_id = ?4)
@@ -1050,6 +1050,7 @@ type ListReportVariantsForReportRoutesRow struct {
 	StructureCompletenessRule []byte  `json:"structure_completeness_rule"`
 	AiStyle                   *string `json:"ai_style"`
 	AcceptedProposalID        *int64  `json:"accepted_proposal_id"`
+	AgentProposalID           *int64  `json:"agent_proposal_id"`
 	SourceRevision            int64   `json:"source_revision"`
 	FinalRevision             int64   `json:"final_revision"`
 	CreatedAt                 int64   `json:"created_at"`
@@ -1086,6 +1087,7 @@ func (q *Queries) ListReportVariantsForReportRoutes(ctx context.Context, arg Lis
 			&i.StructureCompletenessRule,
 			&i.AiStyle,
 			&i.AcceptedProposalID,
+			&i.AgentProposalID,
 			&i.SourceRevision,
 			&i.FinalRevision,
 			&i.CreatedAt,
@@ -1371,8 +1373,10 @@ SET final_content = ?1,
     template_name = COALESCE(?4, template_name),
     template_content = COALESCE(?5, template_content),
     ai_style = COALESCE(?6, ai_style),
-    accepted_proposal_id = COALESCE(?7, accepted_proposal_id)
-WHERE id = ?8
+    accepted_proposal_id = COALESCE(?7, accepted_proposal_id),
+    agent_proposal_id = CASE WHEN ?7 IS NOT NULL THEN NULL
+        ELSE COALESCE(?8, agent_proposal_id) END
+WHERE id = ?9
 RETURNING final_revision
 `
 
@@ -1384,6 +1388,7 @@ type WriteReportVariantFinalParams struct {
 	TemplateContent    *string `json:"template_content"`
 	AiStyle            *string `json:"ai_style"`
 	AcceptedProposalID *int64  `json:"accepted_proposal_id"`
+	AgentProposalID    *int64  `json:"agent_proposal_id"`
 	ID                 int64   `json:"id"`
 }
 
@@ -1398,6 +1403,7 @@ func (q *Queries) WriteReportVariantFinal(ctx context.Context, arg WriteReportVa
 		arg.TemplateContent,
 		arg.AiStyle,
 		arg.AcceptedProposalID,
+		arg.AgentProposalID,
 		arg.ID,
 	)
 	var final_revision int64

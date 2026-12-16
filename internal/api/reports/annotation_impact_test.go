@@ -189,3 +189,50 @@ func TestDuplicateBlockIdentityUsesOriginalHeadingForAnUnchangedAnchor(t *testin
 		t.Fatalf("unchanged anchor = %#v", annotation.Resolution)
 	}
 }
+
+func TestReanchorRejectsAChangedFinalBeforeApplyingAnyAction(t *testing.T) {
+	h := newHarness(t)
+	final := "# Reviewed section\n\nOriginal anchor.\n\nThe approved destination is here."
+	id := h.seedReport("Reanchor", "", "2026-11-22", "2026-11-27", 1700000000)
+	report := fmt.Sprintf("/api/reports/%d", id)
+	h.seedVariant(id, "leadership", "Source", &final, 1, nil)
+	path := report + "/variants/leadership/annotations"
+	created := h.do(http.MethodPost, path, `{"body":"Check the outcome","anchor":{"exact":"Original anchor."}}`)
+	if created.Code != http.StatusCreated {
+		t.Fatalf("create = %d: %s", created.Code, created.Body)
+	}
+	var reviewed struct{ FinalRevision int64 }
+	saved := h.do(http.MethodPut, report+"/final", `{"variant":"leadership","content":"# Reviewed section\n\nOriginal anchor.\n\nThe approved destination is here.\n\nApproved addition."}`)
+	if saved.Code != http.StatusOK {
+		t.Fatalf("reviewed save = %d: %s", saved.Code, saved.Body)
+	}
+	if err := json.Unmarshal(saved.Body.Bytes(), &reviewed); err != nil {
+		t.Fatal(err)
+	}
+	replaced := h.do(http.MethodPut, report+"/final", `{"variant":"leadership","content":"# Reviewed section\n\nOriginal anchor.\n\n# Different section\n\nThe approved destination is here."}`)
+	if replaced.Code != http.StatusOK {
+		t.Fatalf("concurrent save = %d: %s", replaced.Code, replaced.Body)
+	}
+	detail := path + "/A1"
+	before := h.do(http.MethodGet, detail, "").Body.String()
+	writeback := fmt.Sprintf(`{"expectedRevision":1,"expectedFinalRevision":%d,"anchor":{"exact":"approved destination"},"resolve":true,"reply":"Done"}`, reviewed.FinalRevision)
+	rejected := h.do(http.MethodPost, detail+"/re-anchor", writeback)
+	if rejected.Code != http.StatusConflict || !strings.Contains(rejected.Body.String(), "FINAL_REVISION_CONFLICT") {
+		t.Fatalf("stale reanchor = %d: %s", rejected.Code, rejected.Body)
+	}
+	if after := h.do(http.MethodGet, detail, "").Body.String(); after != before {
+		t.Fatalf("stale reanchor changed the thread: %s", after)
+	}
+	accepted := h.do(http.MethodPost, detail+"/re-anchor", fmt.Sprintf(
+		`{"expectedRevision":1,"expectedFinalRevision":%d,"anchor":{"exact":"approved destination"},"resolve":true,"reply":"Done"}`, reviewed.FinalRevision+1))
+	if accepted.Code != http.StatusOK {
+		t.Fatalf("reviewed reanchor = %d: %s", accepted.Code, accepted.Body)
+	}
+	var result reportannotations.Annotation
+	if err := json.Unmarshal(accepted.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.Status != "resolved" || result.Revision != 2 || len(result.Replies) != 3 {
+		t.Fatalf("reviewed reanchor = %#v", result)
+	}
+}

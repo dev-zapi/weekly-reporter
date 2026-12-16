@@ -130,7 +130,7 @@ func (turn Turn) compactTranscript() ([]aiclient.TranscriptMessage, int) {
 				continue
 			}
 			receipt := *record.Receipt
-			receipt.Result = nil
+			receipt.Result = compactResourceReferences(receipt.Result)
 			receipt.Events = slices.Clone(receipt.Events)
 			for k := range receipt.Events {
 				receipt.Events[k].Content = ""
@@ -140,9 +140,72 @@ func (turn Turn) compactTranscript() ([]aiclient.TranscriptMessage, int) {
 		}
 	}
 	raw, _ := json.Marshal(archive)
-	summary := "Archived turn. Tool results retain the original query, event references and cursors. Timeline event bodies are omitted.\n" + string(raw)
+	summary := "Archived turn. Tool results retain the original query, resource references and cursors. Resource bodies are omitted.\n" + string(raw)
 	return []aiclient.TranscriptMessage{
 		{Role: "user", Text: turn.Message},
 		{Role: "assistant", Text: summary},
 	}, len(turn.Message) + len(summary) + 2*messageOverhead
+}
+
+// compactResourceReferences preserves the result hierarchy and leaves resource
+// bodies in the stored receipt. RawMessage preserves full precision for IDs.
+func compactResourceReferences(raw json.RawMessage) json.RawMessage {
+	if len(raw) == 0 {
+		return nil
+	}
+	switch raw[0] {
+	case '{':
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(raw, &fields) != nil {
+			return nil
+		}
+		references := make(map[string]json.RawMessage)
+		for field, value := range fields {
+			switch field {
+			case "data", "plan", "items", "item", "childItems", "inheritedChildGroups", "attachCandidates",
+				"sourcePeriod", "sources", "official", "user", "template", "styles", "style",
+				"report", "reports", "variants", "identity", "tags", "events", "referrers", "commentReferrers", "annotationReferrers",
+				"comments", "annotations", "replies", "changes", "result":
+				if projected := compactResourceReferences(value); projected != nil {
+					references[field] = projected
+				}
+			case "variant", "nextCursor":
+				if value[0] == '"' {
+					references[field] = value
+				} else if projected := compactResourceReferences(value); projected != nil {
+					references[field] = projected
+				}
+			case "id", "key", "number", "name", "branches", "aiStyle", "scope", "periodStart", "periodEnd",
+				"monthKey", "weekStart", "weekEnd", "weekPeriodStart", "weekPeriodEnd", "eventTime", "isDefault",
+				"audience", "status", "finalStatus", "state", "version", "operation", "before", "page", "pageSize",
+				"total", "nextOffset", "nextAfter", "hasMore", "emptySourceDraft", "ok", "found", "isLegacy", "contentAvailable":
+				references[field] = value
+			default:
+				if strings.HasSuffix(field, "Id") || strings.HasSuffix(field, "Ids") ||
+					strings.HasSuffix(field, "Revision") {
+					references[field] = value
+				}
+			}
+		}
+		if len(references) == 0 {
+			return nil
+		}
+		result, _ := json.Marshal(references)
+		return result
+	case '[':
+		var items []json.RawMessage
+		if json.Unmarshal(raw, &items) != nil {
+			return nil
+		}
+		references := make([]json.RawMessage, 0, len(items))
+		for _, item := range items {
+			if projected := compactResourceReferences(item); projected != nil {
+				references = append(references, projected)
+			}
+		}
+		result, _ := json.Marshal(references)
+		return result
+	default:
+		return nil
+	}
 }
