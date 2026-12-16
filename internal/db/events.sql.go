@@ -127,6 +127,25 @@ func (q *Queries) GetRawEvent(ctx context.Context, id int64) (GetRawEventRow, er
 	return i, err
 }
 
+const hasEventUndoReferrers = `-- name: HasEventUndoReferrers :one
+SELECT CAST((
+  EXISTS(SELECT 1 FROM event_references AS ref
+         JOIN raw_events AS citing ON citing.id = ref.event_id
+         WHERE ref.referenced_event_id = ?1 AND citing.id <> ?1)
+  OR EXISTS(SELECT 1 FROM comment_references WHERE referenced_event_id = ?1)
+  OR EXISTS(SELECT 1 FROM report_annotation_references WHERE referenced_event_id = ?1)
+  OR EXISTS(SELECT 1 FROM report_annotation_reply_references WHERE referenced_event_id = ?1)
+  OR EXISTS(SELECT 1 FROM report_event_snapshots WHERE raw_event_id = ?1)
+) AS INTEGER)
+`
+
+func (q *Queries) HasEventUndoReferrers(ctx context.Context, id int64) (int64, error) {
+	row := q.db.QueryRowContext(ctx, hasEventUndoReferrers, id)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const insertEventPlanReference = `-- name: InsertEventPlanReference :exec
 INSERT INTO event_plan_references (event_id, plan_item_id, created_at) VALUES (?, ?, ?)
 `

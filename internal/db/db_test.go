@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -24,14 +23,8 @@ func openTestDB(t *testing.T) (*sql.DB, *Queries) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, stmt := range strings.Split(string(raw), ";") {
-		stmt = strings.TrimSpace(stmt)
-		if stmt == "" {
-			continue
-		}
-		if _, err := conn.Exec(stmt); err != nil {
-			t.Fatalf("apply schema: %v\n%s", err, stmt)
-		}
+	if _, err := conn.Exec(string(raw)); err != nil {
+		t.Fatalf("apply schema: %v", err)
 	}
 	return conn, New(conn)
 }

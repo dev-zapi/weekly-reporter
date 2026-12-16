@@ -28,22 +28,24 @@ func modelInputBudget(outputTokens int) int {
 	return conservativeContextWindow - outputTokens - contextSafetyMargin - len(tools)
 }
 
-func (s *Service) transcript(ctx context.Context, sessionID, sequence int64, systemBytes int, message string, budget int) ([]aiclient.TranscriptMessage, int, error) {
+func (s *Service) transcript(ctx context.Context, sessionID, sequence int64, systemBytes int, message string, budget int) ([]aiclient.TranscriptMessage, int, bool, error) {
 	size := systemBytes + len(message) + 2*messageOverhead
 	batches := [][]aiclient.TranscriptMessage{}
 	compacting := false
+	timelineEvidence := false
 	for {
 		rows, err := s.queries.ListAgentTurns(ctx, db.ListAgentTurnsParams{
 			SessionID: sessionID, BeforeSequence: sequence, PageSize: historyPageSize,
 		})
 		if err != nil {
-			return nil, 0, err
+			return nil, 0, false, err
 		}
 		for _, row := range rows {
-			turn, err := turnFromRow(row)
+			turn, err := loadTurn(ctx, s.queries, row)
 			if err != nil {
-				return nil, 0, err
+				return nil, 0, false, err
 			}
+			timelineEvidence = timelineEvidence || turn.hasTimelineEvidence()
 			var batch []aiclient.TranscriptMessage
 			var batchSize int
 			if !compacting {
@@ -54,7 +56,7 @@ func (s *Service) transcript(ctx context.Context, sessionID, sequence int64, sys
 				batch, batchSize = turn.compactTranscript()
 			}
 			if size+batchSize > budget {
-				return nil, 0, errContextLimit
+				return nil, 0, false, errContextLimit
 			}
 			batches = append(batches, batch)
 			size += batchSize
@@ -67,7 +69,7 @@ func (s *Service) transcript(ctx context.Context, sessionID, sequence int64, sys
 	slices.Reverse(batches)
 	history := slices.Concat(batches...)
 	history = append(history, aiclient.TranscriptMessage{Role: "user", Text: message})
-	return history, size, nil
+	return history, size, timelineEvidence, nil
 }
 
 func (turn Turn) transcript() ([]aiclient.TranscriptMessage, int) {
@@ -104,6 +106,10 @@ func (turn Turn) compactTranscript() ([]aiclient.TranscriptMessage, int) {
 	// turns. The timeline bodies remain available in the stored receipts.
 	archive := turn
 	archive.Message = ""
+	archive.WriteReceipts = slices.Clone(turn.WriteReceipts)
+	for i := range archive.WriteReceipts {
+		archive.WriteReceipts[i].Result = nil
+	}
 	archive.Steps = slices.Clone(turn.Steps)
 	for i, step := range archive.Steps {
 		archive.Steps[i].Tools = slices.Clone(step.Tools)

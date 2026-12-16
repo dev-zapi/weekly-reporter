@@ -23,6 +23,8 @@ type StreamEvent struct {
 	engine.WireEvent
 	Receipt         *ReadReceipt     `json:"receipt,omitempty"`
 	ModelParameters *ModelParameters `json:"modelParameters,omitempty"`
+	WriteReceipt    *WriteReceipt    `json:"writeReceipt,omitempty"`
+	ErrorCode       string           `json:"errorCode,omitempty"`
 }
 
 func (s *Service) RunTurn(prepared PreparedTurn, emit func(StreamEvent) error) {
@@ -47,7 +49,7 @@ func (s *Service) RunTurn(prepared PreparedTurn, emit func(StreamEvent) error) {
 	emitWire := func(event engine.WireEvent) error {
 		return send(StreamEvent{WireEvent: event})
 	}
-	err := emit(StreamEvent{
+	err := send(StreamEvent{
 		WireEvent:       engine.WireEvent{Type: "start", TurnID: &turn.ID, Protocol: &turn.Protocol, Model: &turn.Model},
 		ModelParameters: turn.ModelParameters,
 	})
@@ -90,11 +92,12 @@ func (s *Service) RunTurn(prepared PreparedTurn, emit func(StreamEvent) error) {
 
 func (s *Service) runModel(prepared PreparedTurn, turn *Turn, emit func(StreamEvent) error) (*string, error) {
 	ctx := prepared.ctx
-	system := prepared.system + "\nBrowser timezone: " + turn.TimeZone +
+	system := strings.Replace(prepared.system, "Never claim to have written or changed anything. ", "", 1) +
+		"\n" + manualEventInstructions + "\nBrowser timezone: " + turn.TimeZone +
 		". Request time: " + prepared.requestTime.Format(time.RFC3339) +
 		". The work week is Sunday through Friday, with Saturday assigned to the next work week."
 	budget := modelInputBudget(maxOutputTokens)
-	history, size, err := s.transcript(ctx, prepared.sessionID, turn.Sequence, len(system), turn.Message, budget)
+	history, size, timelineEvidence, err := s.transcript(ctx, prepared.sessionID, turn.Sequence, len(system), turn.Message, budget)
 	if errors.Is(err, errContextLimit) {
 		return ptr(contextLimitMessage), nil
 	}
@@ -113,13 +116,13 @@ func (s *Service) runModel(prepared PreparedTurn, turn *Turn, emit func(StreamEv
 		}
 	}
 	lastSave := s.now()
-	save := func() error {
+	save := func(queries *db.Queries) error {
 		raw, err := json.Marshal(turn.Steps)
 		if err != nil {
 			return err
 		}
 		lastSave = s.now()
-		return s.queries.SaveAgentTurnSteps(ctx, db.SaveAgentTurnStepsParams{ID: turn.ID, StepsJson: string(raw)})
+		return queries.SaveAgentTurnSteps(ctx, db.SaveAgentTurnStepsParams{ID: turn.ID, StepsJson: string(raw)})
 	}
 
 	for range maxModelSteps {
@@ -148,7 +151,7 @@ func (s *Service) runModel(prepared PreparedTurn, turn *Turn, emit func(StreamEv
 			}
 			if s.now().Sub(lastSave) >= saveInterval && text.Len() != len(step.Text) {
 				step.Text = text.String()
-				if err := save(); err != nil {
+				if err := save(s.queries); err != nil {
 					return err
 				}
 			}
@@ -171,21 +174,22 @@ func (s *Service) runModel(prepared PreparedTurn, turn *Turn, emit func(StreamEv
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			receipt, toolErr := s.readTimeline(ctx, call, prepared.requestTime)
-			record := ToolRecord{ID: call.ID, Name: call.Name, Input: call.Input, Receipt: receipt}
-			if toolErr != nil {
-				record.Error = toolErr.Error()
-			}
-			step.Tools = append(step.Tools, record)
-			if err := save(); err != nil {
+			step.Tools = append(step.Tools, ToolRecord{ID: call.ID, Name: call.Name, Input: call.Input})
+			record := &step.Tools[len(step.Tools)-1]
+			if err := s.runEventTool(ctx, prepared, turn, record, timelineEvidence, save); err != nil {
 				return nil, err
+			}
+			if record.WriteReceiptID == 0 {
+				if err := save(s.queries); err != nil {
+					return nil, err
+				}
 			}
 			output := record.output()
 			size += toolPairSize(record.ID, record.Name, record.Input, output)
 			outputs = append(outputs, aiclient.FunctionOutputItem{CallID: call.ID, Name: call.Name, Output: output})
 			if err := emit(StreamEvent{
 				WireEvent: engine.WireEvent{Type: "tool-result", ToolName: &call.Name, ToolCallID: &call.ID},
-				Receipt:   receipt,
+				Receipt:   record.Receipt, WriteReceipt: record.writeReceipt, ErrorCode: record.ErrorCode,
 			}); err != nil {
 				return nil, err
 			}
@@ -201,13 +205,18 @@ func (s *Service) runModel(prepared PreparedTurn, turn *Turn, emit func(StreamEv
 }
 
 func (record ToolRecord) output() string {
+	if record.writeReceipt != nil {
+		raw, _ := json.Marshal(record.writeReceipt)
+		return string(raw)
+	}
 	if record.Receipt != nil {
 		raw, _ := json.Marshal(record.Receipt)
 		return string(raw)
 	}
 	raw, _ := json.Marshal(struct {
 		Error string `json:"error"`
-	}{Error: record.Error})
+		Code  string `json:"code,omitempty"`
+	}{Error: record.Error, Code: record.ErrorCode})
 	return string(raw)
 }
 

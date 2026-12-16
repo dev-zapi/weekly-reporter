@@ -34,6 +34,17 @@ export type TurnModelParameters = {
   effortFallback?: true
 }
 
+export type WriteReceipt = {
+  id: number
+  turnId: number
+  operation: 'events.create'
+  resourceId: number
+  result: { content: string; eventTime: string }
+  reason: string
+  modified?: boolean
+  undoneAt?: number
+}
+
 export type Turn = {
   id: number
   sequence: number
@@ -45,6 +56,7 @@ export type Turn = {
   protocol: string
   modelParameters?: TurnModelParameters
   error?: string
+  writeReceipts?: WriteReceipt[]
   steps: { text?: string; tools?: { receipt?: ReadReceipt; error?: string }[] }[]
 }
 
@@ -60,7 +72,7 @@ export type Submission = {
 export type StreamEvent =
   | Exclude<GenerationStreamEvent, { type: 'tool-result' | 'start' }>
   | (Extract<GenerationStreamEvent, { type: 'start' }> & { modelParameters?: TurnModelParameters })
-  | (Extract<GenerationStreamEvent, { type: 'tool-result' }> & { receipt?: ReadReceipt })
+  | (Extract<GenerationStreamEvent, { type: 'tool-result' }> & { receipt?: ReadReceipt; writeReceipt?: WriteReceipt })
 
 export async function sessionResponse(path = '', init?: RequestInit): Promise<Response> {
   const response = await apiFetch(`/api/agent/sessions${path}`, init)
