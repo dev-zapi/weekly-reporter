@@ -1,4 +1,5 @@
 import { apiFetch, traceSuffix } from '@/lib/api-client'
+import type { AudienceVariant } from '@/lib/db/schema'
 import type { ReasoningEffort } from '@/lib/model-parameters'
 import type { GenerationStreamEvent } from '@/lib/generation/stream'
 
@@ -103,6 +104,20 @@ export type SyncReceipt = {
 
 export const syncOperation = 'collect_sources.sync'
 
+export type ProposalRef = {
+  id: number
+  sessionId: number
+  turnId: number
+  reportId: number
+  audience: AudienceVariant
+  sourceRevision: number
+  status: 'pending' | 'accepted' | 'rejected'
+}
+
+export function proposalReviewURL(proposal: ProposalRef) {
+  return `/reports/${proposal.reportId}?audience=${proposal.audience}&proposalId=${proposal.id}&proposalSessionId=${proposal.sessionId}`
+}
+
 export type Turn = {
   id: number
   sequence: number
@@ -115,7 +130,7 @@ export type Turn = {
   modelParameters?: TurnModelParameters
   error?: string
   writeReceipts?: WriteReceipt[]
-  steps: { text?: string; syncReceipt?: SyncReceipt; tools?: { receipt?: ReadReceipt; error?: string }[] }[]
+  steps: { text?: string; syncReceipt?: SyncReceipt; tools?: { receipt?: ReadReceipt; error?: string; proposal?: ProposalRef }[] }[]
 }
 
 export type History = { session: Session; turns: Turn[]; before?: number }
@@ -130,7 +145,7 @@ export type Submission = {
 export type StreamEvent =
   | Exclude<GenerationStreamEvent, { type: 'tool-result' | 'start' | 'finish' }>
   | (Extract<GenerationStreamEvent, { type: 'start' }> & { modelParameters?: TurnModelParameters; syncReceipt?: SyncReceipt })
-  | (Extract<GenerationStreamEvent, { type: 'tool-result' }> & { receipt?: ReadReceipt; writeReceipt?: WriteReceipt; pendingChange?: PendingChangeRef })
+  | (Extract<GenerationStreamEvent, { type: 'tool-result' }> & { receipt?: ReadReceipt; writeReceipt?: WriteReceipt; pendingChange?: PendingChangeRef; proposal?: ProposalRef })
   | (Extract<GenerationStreamEvent, { type: 'finish' }> & { syncReceipt?: SyncReceipt })
   | { type: 'sync-progress'; syncProgress: SyncBranchReceipt & { sourceId: number } }
 

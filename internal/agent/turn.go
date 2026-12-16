@@ -28,6 +28,7 @@ type StreamEvent struct {
 	WriteReceipt    *WriteReceipt       `json:"writeReceipt,omitempty"`
 	PendingChange   *PendingChangeRef   `json:"pendingChange,omitempty"`
 	ErrorCode       string              `json:"errorCode,omitempty"`
+	Proposal        *ProposalRef        `json:"proposal,omitempty"`
 }
 
 func (s *Service) RunTurn(prepared PreparedTurn, emit func(StreamEvent) error) {
@@ -98,7 +99,7 @@ func (s *Service) runModel(prepared PreparedTurn, turn *Turn, emit func(StreamEv
 	system := strings.Replace(prepared.system, "Never claim to have written or changed anything. ", "", 1) +
 		"\n" + manualEventInstructions + "\nUse collect_sources to inspect configured sources and propose a separately approved sync. Read pending_changes.get for the sync receipt before reporting its results.\nBrowser timezone: " + turn.TimeZone +
 		". Request time: " + prepared.requestTime.Format(time.RFC3339) +
-		". The work week is Sunday through Friday, with Saturday assigned to the next work week."
+		". The work week is Sunday through Friday, with Saturday assigned to the next work week.\n" + enterWritingInstructions
 	budget := modelInputBudget(maxOutputTokens)
 	history, size, evidence, err := s.transcript(ctx, prepared.sessionID, turn.Sequence, len(system), turn.Message, budget)
 	if errors.Is(err, errContextLimit) {
@@ -128,6 +129,8 @@ func (s *Service) runModel(prepared PreparedTurn, turn *Turn, emit func(StreamEv
 		return queries.SaveAgentTurnSteps(ctx, db.SaveAgentTurnStepsParams{ID: turn.ID, StepsJson: string(raw)})
 	}
 
+	var writing *WritingMaterialReceipt
+	proposalCalled := false
 	for range maxModelSteps {
 		err := emit(StreamEvent{WireEvent: engine.WireEvent{Type: "working", Label: ptr("Working")}})
 		if err != nil {
@@ -173,19 +176,44 @@ func (s *Service) runModel(prepared PreparedTurn, turn *Turn, emit func(StreamEv
 
 		size += len(step.Text) + messageOverhead
 		outputs := make([]aiclient.FunctionOutputItem, 0, len(result.ToolCalls))
+		var nextWriting *WritingMaterialReceipt
 		for _, call := range result.ToolCalls {
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
 			step.Tools = append(step.Tools, ToolRecord{ID: call.ID, Name: call.Name, Input: call.Input})
 			record := &step.Tools[len(step.Tools)-1]
-			if err := s.runTool(ctx, prepared, turn, record, evidence, save); err != nil {
-				return nil, err
+			switch {
+			case call.Name == proposeFinalReport:
+				if proposalCalled {
+					record.Error, record.ErrorCode = errProposalLimit.Error(), "PROPOSAL_LIMIT"
+				} else {
+					proposalCalled = true
+					if err := s.proposeFinal(ctx, prepared, turn, record, writing, save); err != nil {
+						return nil, err
+					}
+				}
+				record.Input = ""
+			case writing != nil:
+				if err := s.runScopedWritingTool(ctx, prepared, turn, record, *writing, save); err != nil {
+					return nil, err
+				}
+			default:
+				if err := s.runTool(ctx, prepared, turn, record, evidence, save); err != nil {
+					return nil, err
+				}
+			}
+			if record.Receipt != nil && record.Receipt.Operation == readWritingInputsOperation {
+				var material WritingMaterialReceipt
+				if err := json.Unmarshal(record.Receipt.Result, &material); err != nil {
+					return nil, err
+				}
+				nextWriting = &material
 			}
 			if read := record.untrustedRead(turn.ID); read != nil {
 				evidence = read
 			}
-			if record.WriteReceiptID == 0 && record.PendingChange == nil &&
+			if record.WriteReceiptID == 0 && record.PendingChange == nil && record.Proposal == nil &&
 				(record.Receipt == nil || record.Receipt.Operation != readWritingInputsOperation) {
 				if err := save(s.queries); err != nil {
 					return nil, err
@@ -196,10 +224,27 @@ func (s *Service) runModel(prepared PreparedTurn, turn *Turn, emit func(StreamEv
 			outputs = append(outputs, aiclient.FunctionOutputItem{CallID: call.ID, Name: call.Name, Output: output})
 			if err := emit(StreamEvent{
 				WireEvent: engine.WireEvent{Type: "tool-result", ToolName: &call.Name, ToolCallID: &call.ID},
-				Receipt:   record.Receipt, WriteReceipt: record.writeReceipt, PendingChange: record.PendingChange, ErrorCode: record.ErrorCode,
+				Receipt:   record.Receipt, WriteReceipt: record.writeReceipt, PendingChange: record.PendingChange, ErrorCode: record.ErrorCode, Proposal: record.Proposal,
 			}); err != nil {
 				return nil, err
 			}
+		}
+		if nextWriting != nil && (writing == nil || writing.ReceiptID != nextWriting.ReceiptID) {
+			writing = nextWriting
+			messages, writingSize, err := s.writingContext(ctx, prepared.sessionID, turn, *writing, budget)
+			if errors.Is(err, errContextLimit) {
+				return ptr("The selected writing materials exceed the model context limit."), nil
+			}
+			if err != nil {
+				return nil, err
+			}
+			size = writingSize
+			model = s.provider(prepared.model, writingTools, aiclient.WithReplayOutputItems(true))
+			request.System = writingInstructions
+			request.Messages = messages
+			request.FunctionOutputs = nil
+			request.PreviousResponseID = ""
+			continue
 		}
 		if size >= budget {
 			return ptr(contextLimitMessage), nil
@@ -218,6 +263,10 @@ func (record ToolRecord) output() string {
 	}
 	if record.PendingChange != nil {
 		raw, _ := json.Marshal(record.PendingChange)
+		return string(raw)
+	}
+	if record.Proposal != nil {
+		raw, _ := json.Marshal(record.Proposal)
 		return string(raw)
 	}
 	if record.Receipt != nil {

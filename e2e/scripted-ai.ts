@@ -17,6 +17,8 @@ export type ScriptedStep =
     text?: string
     toolCalls?: ScriptedToolCall[]
     requiredToolOutput?: string[]
+    requiredRequestText?: string[]
+    forbiddenRequestText?: string[]
     parameters?: { reasoning_effort?: string | null; temperature?: number | null }
     waitForCancel?: boolean
   }
@@ -33,6 +35,7 @@ export type ScriptedStep =
 
 export interface ScriptedScenario {
   steps: ScriptedStep[]
+  writingSteps?: ScriptedStep[]
 }
 
 interface OpenAIMessage {
@@ -92,8 +95,19 @@ function scriptedStep(input: OpenAIRequest): ScriptedStep | null {
   const userTurns = relevant.filter((message) => message.role === 'user').length
   const completedToolSteps = relevant.filter((message) => message.role === 'assistant' && Array.isArray(message.tool_calls) && message.tool_calls.length > 0).length
   const stepIndex = userTurns - 1 + completedToolSteps
-  const step = scenario.steps[stepIndex]
+  const isolatedWriting = messageText(messages[markerIndex]).startsWith('Writing materials:\n')
+  const steps = isolatedWriting && scenario.writingSteps ? scenario.writingSteps : scenario.steps
+  const step = steps[stepIndex]
   if (!step) throw new Error(`Scripted AI scenario exhausted at step ${stepIndex + 1}`)
+  if (step.kind === 'stream' && (step.requiredRequestText || step.forbiddenRequestText)) {
+    const text = messages.map(messageText).join('\n')
+    for (const expected of step.requiredRequestText ?? []) {
+      if (!text.includes(expected)) throw new Error(`Scripted AI request omitted expected text: ${expected}`)
+    }
+    for (const forbidden of step.forbiddenRequestText ?? []) {
+      if (text.includes(forbidden)) throw new Error(`Scripted AI request included out-of-scope text: ${forbidden}`)
+    }
+  }
   if (step.kind === 'stream' && step.requiredToolOutput) {
     const results = relevant.filter((message) => message.role === 'tool').map(messageText)
     for (const expected of step.requiredToolOutput) {

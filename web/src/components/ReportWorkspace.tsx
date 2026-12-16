@@ -21,6 +21,7 @@ import {
 import { toast } from 'sonner'
 import { MilkdownEditor, type MilkdownEditorHandle } from '@/components/editor/MilkdownEditor'
 import { GenerationWorkspace } from '@/components/GenerationWorkspace'
+import { AgentProposalReview, FinalSources, LegacyFinalReview, type ReportVariantWithProposal } from '@/components/report/AgentProposalReview'
 import { ReportReviewGate } from '@/components/report/ReportReviewGate'
 import { AnnotatedFinal } from '@/components/report/annotations/AnnotatedFinal'
 import { AnnotationImpactPreview } from '@/components/report/annotations/AnnotationImpactPreview'
@@ -44,7 +45,7 @@ interface StyleOption {
 }
 
 interface ReportBundle extends Report {
-  variants: ReportVariant[]
+  variants: ReportVariantWithProposal[]
   snapshots: unknown[]
 }
 
@@ -110,6 +111,11 @@ export function ReportWorkspace({
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
   const audienceParam = searchParams.get('audience')
+  const proposalId = positiveQueryID(searchParams.get('proposalId'))
+  const proposalSessionId = positiveQueryID(searchParams.get('proposalSessionId'))
+  const legacyProposalId = positiveQueryID(searchParams.get('legacyProposalId'))
+  const reviewingProposal = proposalId && proposalSessionId
+  const reviewOpen = Boolean(reviewingProposal || legacyProposalId)
   const annotationParam = searchParams.get('annotation')
   const citedAnnotation = annotationParam && /^A[1-9]\d*$/.test(annotationParam) ? annotationParam : undefined
   const replyParam = searchParams.get('reply')
@@ -124,7 +130,7 @@ export function ReportWorkspace({
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState<string | null>(null)
   const [editorKey, setEditorKey] = useState(0)
-  const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>(editable && !citedAnnotation ? 'ai' : 'content')
+  const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>(editable && !citedAnnotation && !reviewOpen ? 'ai' : 'content')
   const [pane, setPane] = useState<ContentPane>('final')
   const [saveConflict, setSaveConflict] = useState<string | null>(null)
   const [impactReceipt, setImpactReceipt] = useState<{ audience: AudienceVariant; revision: number; impact: AnnotationImpact } | null>(null)
@@ -192,6 +198,9 @@ export function ReportWorkspace({
     setSearchParams((current) => {
       const nextParams = new URLSearchParams(current)
       nextParams.set('audience', nextVariant)
+      nextParams.delete('proposalId')
+      nextParams.delete('proposalSessionId')
+      nextParams.delete('legacyProposalId')
       nextParams.delete('annotation')
       nextParams.delete('reply')
       return nextParams
@@ -202,7 +211,7 @@ export function ReportWorkspace({
     setPane('final')
   }
 
-  function acceptGeneratedVariant(updated: ReportVariant, impact?: AnnotationImpact) {
+  function acceptGeneratedVariant(updated: ReportVariantWithProposal, impact?: AnnotationImpact) {
     setSaveConflict(null)
     setImpactReceipt(impact ? { audience: updated.variant, revision: updated.finalRevision, impact } : null)
     setBundle((current) => current ? {
@@ -415,6 +424,7 @@ export function ReportWorkspace({
   }
 
   const statusLabel = finalStatusText(hasFinal, finalStatus)
+  const reviewPath = `/reports/${reportId}?audience=${variant}`
 
   return (
     <div className={styles.surface}>
@@ -477,7 +487,7 @@ export function ReportWorkspace({
 
       <div className={styles.workspaceBar}>
         {audienceTabs}
-        <div className={styles.modeTabs} role="group" aria-label="Report workspace mode">
+        {!reviewOpen && <div className={styles.modeTabs} role="group" aria-label="Report workspace mode">
           <button
             type="button"
             className={`${styles.modeTab} ${workspaceMode === 'content' ? styles.modeTabActive : ''}`}
@@ -496,10 +506,33 @@ export function ReportWorkspace({
             <MessageSquareText size={16} aria-hidden="true" />
             AI chat
           </button>
-        </div>
+        </div>}
       </div>
 
-      {workspaceMode === 'ai' ? (
+      {reviewOpen ? (
+        <div className={styles.reviewSurface}>
+          <div className={styles.inlineActions}>
+            <Link className={styles.textButton} to={reviewPath}>Back to report content</Link>
+          </div>
+          {proposalId && proposalSessionId ? (
+            <AgentProposalReview
+              key={`${proposalSessionId}:${proposalId}:${variant}`}
+              sessionId={proposalSessionId}
+              proposalId={proposalId}
+              reportId={reportId}
+              audience={variant}
+              onAccepted={acceptGeneratedVariant}
+            />
+          ) : legacyProposalId && (
+            <LegacyFinalReview
+              key={`${legacyProposalId}:${variant}`}
+              reportId={reportId}
+              audience={variant}
+              proposalId={legacyProposalId}
+            />
+          )}
+        </div>
+      ) : workspaceMode === 'ai' ? (
         <GenerationWorkspace
           key={`${reportId}-${variant}-${currentVariant.sourceRevision}`}
           reportId={reportId}
@@ -692,18 +725,25 @@ export function ReportWorkspace({
               sourceDraft={currentVariant.sourceDraft}
               hasFinal={hasFinal}
               finalStatus={finalStatus}
-              acceptedProposalId={currentVariant.acceptedProposalId}
+              acceptedProposalId={currentVariant.agentProposalId ?? currentVariant.acceptedProposalId}
               templateName={currentVariant.templateName}
               aiStyle={currentVariant.aiStyle}
               editable={editable}
               onOpenGeneration={() => setWorkspaceMode('ai')}
               onEditFinal={() => setPane('edit')}
             />
+            <FinalSources key={currentVariant.id} variant={currentVariant} />
           </WorkbenchLayout.Rail>
         </WorkbenchLayout>
       )}
     </div>
   )
+}
+
+function positiveQueryID(value: string | null): number | undefined {
+  if (!value || !/^[1-9]\d*$/.test(value)) return
+  const parsed = Number(value)
+  return Number.isSafeInteger(parsed) ? parsed : undefined
 }
 
 function PaneTab({

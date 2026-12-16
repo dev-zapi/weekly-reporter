@@ -38,6 +38,7 @@ var (
 	ErrModelMissing       = errors.New("Configure an AI model in Settings before sending a message.")
 	ErrInvalidInput       = errors.New("A message, submission ID, current session version and browser timezone are required.")
 	ErrInvalidSessionEdit = errors.New("Provide the current session version and a title or archive status. Titles must contain 1–120 characters.")
+	ErrAdoptedSession     = errors.New("This session is the source of an adopted report. Archive it to retain its writing record.")
 	ErrArchivedSession    = errors.New("Restore this archived session before sending a message.")
 	errStopped            = errors.New("the user stopped the Agent turn")
 )
@@ -112,6 +113,7 @@ type ToolRecord struct {
 	ErrorCode      string            `json:"errorCode,omitempty"`
 	WriteReceiptID int64             `json:"writeReceiptId,omitempty"`
 	PendingChange  *PendingChangeRef `json:"pendingChange,omitempty"`
+	Proposal       *ProposalRef      `json:"proposal,omitempty"`
 
 	writeReceipt *WriteReceipt
 }
@@ -213,6 +215,13 @@ func (s *Service) DeleteSession(ctx context.Context, sessionID int64) error {
 		}
 		if err := requireFinishedSession(ctx, tx, sessionID); err != nil {
 			return err
+		}
+		adopted, err := tx.HasAdoptedAgentProposalForSession(ctx, sessionID)
+		if err != nil {
+			return err
+		}
+		if adopted {
+			return ErrAdoptedSession
 		}
 		return tx.DeleteAgentSession(ctx, sessionID)
 	})

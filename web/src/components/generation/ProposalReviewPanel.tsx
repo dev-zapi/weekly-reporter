@@ -28,8 +28,6 @@ export function ProposalReviewPanel({
   accepting: boolean
   onAccept: () => void
 }) {
-  const [tab, setTab] = useState<ReviewTab>('preview')
-  const diff = useMemo(() => proposal && proposal.baselineContent != null ? lineDiff(proposal.baselineContent, proposal.content) : [], [proposal])
   if (!proposal) {
     return (
       <div className={styles.proposalEmpty}>
@@ -93,50 +91,7 @@ export function ProposalReviewPanel({
         </li>
       </ul>
 
-      <div role="tablist" aria-label="Proposal views" className={styles.proposalTabs}>
-        {([
-          ['preview', Eye, 'Rendered preview'],
-          ['source', Code2, 'Markdown source'],
-          ['diff', FileDiff, 'Difference'],
-        ] as const).map(([value, Icon, label]) => (
-          <button
-            key={value}
-            role="tab"
-            aria-selected={tab === value}
-            type="button"
-            onClick={() => setTab(value)}
-            disabled={value === 'diff' && proposal.baselineContent == null}
-            className={`${styles.proposalTab} ${tab === value ? styles.proposalTabActive : ''}`}
-          >
-            <Icon className={styles.tabIcon} size={14} aria-hidden="true" />
-            {label}
-          </button>
-        ))}
-      </div>
-
-      {tab === 'preview' && (
-        <div role="tabpanel" className={styles.proposalPreview}>
-          <div className={styles.proposalDocument} data-testid="proposal-document">
-            <ReactMarkdown remarkPlugins={[remarkGfm]}>{proposal.content}</ReactMarkdown>
-          </div>
-        </div>
-      )}
-      {tab === 'source' && (
-        <pre role="tabpanel" data-testid="proposal-markdown-source" className={styles.proposalSource}>{proposal.content}</pre>
-      )}
-      {tab === 'diff' && proposal.baselineContent != null && (
-        <div role="tabpanel" className={styles.diffBox}>
-          {diff.map((line, index) => (
-            <div
-              key={index}
-              data-diff-type={line.type}
-              className={`${styles.diffLine} ${line.type === 'add' ? styles.diffAdd : line.type === 'remove' ? styles.diffRemove : styles.diffContext}`}
-            >
-              {line.type === 'add' ? '+' : line.type === 'remove' ? '-' : ' '} {line.value || ' '}
-            </div>
-          ))}
-        </div>
-      )}
+      <ProposalDocumentViews content={proposal.content} baselineContent={proposal.baselineContent} />
 
       {editable && proposal.status === 'pending' && (
         <button type="button" className={styles.acceptButton} onClick={onAccept} disabled={accepting}>
@@ -151,6 +106,67 @@ export function ProposalReviewPanel({
         saving.
       </p>
     </div>
+  )
+}
+
+export function ProposalDocumentViews({
+  content,
+  baselineContent,
+  initialTab = 'preview',
+}: {
+  content: string
+  baselineContent?: string | null
+  initialTab?: ReviewTab
+}) {
+  const [tab, setTab] = useState<ReviewTab>(initialTab)
+  const diff = useMemo(() => baselineContent != null ? lineDiff(baselineContent, content) : [], [baselineContent, content])
+  return (
+    <>
+      <div role="tablist" aria-label="Proposal views" className={styles.proposalTabs}>
+        {([
+          ['preview', Eye, 'Rendered preview'],
+          ['source', Code2, 'Markdown source'],
+          ['diff', FileDiff, 'Difference'],
+        ] as const).map(([value, Icon, label]) => (
+          <button
+            key={value}
+            role="tab"
+            aria-selected={tab === value}
+            type="button"
+            onClick={() => setTab(value)}
+            disabled={value === 'diff' && baselineContent == null}
+            className={`${styles.proposalTab} ${tab === value ? styles.proposalTabActive : ''}`}
+          >
+            <Icon className={styles.tabIcon} size={14} aria-hidden="true" />
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'preview' && (
+        <div role="tabpanel" className={styles.proposalPreview}>
+          <div className={styles.proposalDocument} data-testid="proposal-document">
+            <ReactMarkdown remarkPlugins={[remarkGfm]}>{content}</ReactMarkdown>
+          </div>
+        </div>
+      )}
+      {tab === 'source' && (
+        <pre role="tabpanel" data-testid="proposal-markdown-source" className={styles.proposalSource}>{content}</pre>
+      )}
+      {tab === 'diff' && baselineContent != null && (
+        <div role="tabpanel" className={styles.diffBox}>
+          {diff.map((line, index) => (
+            <div
+              key={index}
+              data-diff-type={line.type}
+              className={`${styles.diffLine} ${line.type === 'add' ? styles.diffAdd : line.type === 'remove' ? styles.diffRemove : styles.diffContext}`}
+            >
+              {line.type === 'add' ? '+' : line.type === 'remove' ? '-' : ' '} {line.value || ' '}
+            </div>
+          ))}
+        </div>
+      )}
+    </>
   )
 }
 

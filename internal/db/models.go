@@ -8,6 +8,32 @@ import (
 	"encoding/json"
 )
 
+type AgentFinalDirectEdit struct {
+	ID            int64  `json:"id"`
+	ProposalID    int64  `json:"proposal_id"`
+	FinalRevision int64  `json:"final_revision"`
+	Content       string `json:"content"`
+	CreatedAt     int64  `json:"created_at"`
+}
+
+type AgentFinalProposal struct {
+	ID                     int64   `json:"id"`
+	SessionID              int64   `json:"session_id"`
+	TurnID                 int64   `json:"turn_id"`
+	WritingMaterialID      int64   `json:"writing_material_id"`
+	ReportID               int64   `json:"report_id"`
+	VariantID              int64   `json:"variant_id"`
+	Audience               string  `json:"audience"`
+	SourceRevision         int64   `json:"source_revision"`
+	Content                string  `json:"content"`
+	SummaryJson            string  `json:"summary_json"`
+	Status                 string  `json:"status"`
+	CreatedAt              int64   `json:"created_at"`
+	ReviewedAt             *int64  `json:"reviewed_at"`
+	AdoptedBaselineContent *string `json:"adopted_baseline_content"`
+	AdoptionReceiptJson    *string `json:"adoption_receipt_json"`
+}
+
 type AgentPendingChange struct {
 	ID         int64   `json:"id"`
 	TurnID     int64   `json:"turn_id"`
@@ -411,6 +437,7 @@ type ReportVariant struct {
 	AcceptedProposalID        *int64           `json:"accepted_proposal_id"`
 	StructureCompletenessRule *json.RawMessage `json:"structure_completeness_rule"`
 	FinalRevision             int64            `json:"final_revision"`
+	AgentProposalID           *int64           `json:"agent_proposal_id"`
 }
 
 type SentenceSnippet struct {
