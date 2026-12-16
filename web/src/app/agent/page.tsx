@@ -126,9 +126,7 @@ function Conversation({ path, onSession }: { path: string; onSession: (session: 
   const activeTurnId = live?.id ?? (latest?.status === 'running' ? latest.id : undefined)
   const running = live !== null || activeTurnId !== undefined
 
-  const loadHistory = useCallback(async (signal?: AbortSignal) => {
-    const result = await sessionJSON<History>(path, { signal })
-    if (signal?.aborted) return result
+  const receiveHistory = useCallback((result: History) => {
     setHistory((current) => {
       const earliest = result.turns[0]?.sequence ?? 0
       const older = current?.turns.filter((turn) => turn.sequence < earliest) ?? []
@@ -139,19 +137,24 @@ function Conversation({ path, onSession }: { path: string; onSession: (session: 
       }
     })
     onSession(result.session)
+  }, [onSession])
+
+  const loadHistory = useCallback(async (signal?: AbortSignal) => {
+    const result = await sessionJSON<History>(path, { signal })
+    if (!signal?.aborted) receiveHistory(result)
     return result
-  }, [path, onSession])
+  }, [path, receiveHistory])
 
   useEffect(() => {
     const request = new AbortController()
-    loadHistory(request.signal).catch((cause: unknown) => {
-      if (!request.signal.aborted) setError(errorMessage(cause))
-    })
+    sessionJSON<History>(path, { signal: request.signal })
+      .then((result) => { if (!request.signal.aborted) receiveHistory(result) })
+      .catch((cause: unknown) => { if (!request.signal.aborted) setError(errorMessage(cause)) })
     return () => {
       request.abort()
       controller.current?.abort()
     }
-  }, [loadHistory])
+  }, [path, receiveHistory])
 
   useEffect(() => {
     if (live || !activeTurnId) return
