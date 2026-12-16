@@ -25,6 +25,8 @@ func Mount(r chi.Router, queries *db.Queries, provider engine.ProviderFactory) {
 		r.Get("/agent/sessions", h.list)
 		r.Post("/agent/sessions", h.create)
 		r.Get("/agent/sessions/{sessionID}", h.history)
+		r.Patch("/agent/sessions/{sessionID}", h.updateSession)
+		r.Delete("/agent/sessions/{sessionID}", h.deleteSession)
 		r.Post("/agent/sessions/{sessionID}/turns", h.submit)
 		r.Get("/agent/sessions/{sessionID}/turns/{turnID}", h.turn)
 		r.Post("/agent/sessions/{sessionID}/turns/{turnID}/stop", h.stop)
@@ -56,13 +58,48 @@ func (h handlers) list(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	page, err := h.service.Sessions(r.Context(), before)
+	archived := false
+	if value := r.URL.Query().Get("archived"); value != "" {
+		var err error
+		archived, err = strconv.ParseBool(value)
+		if err != nil {
+			respond.Error(w, http.StatusBadRequest, "Invalid archived filter.", "INVALID_AGENT_INPUT")
+			return
+		}
+	}
+	page, err := h.service.Sessions(r.Context(), before, archived)
 	writeJSON(w, http.StatusOK, page, err)
 }
 
 func (h handlers) create(w http.ResponseWriter, r *http.Request) {
 	session, err := h.service.CreateSession(r.Context())
 	writeJSON(w, http.StatusCreated, session, err)
+}
+
+func (h handlers) updateSession(w http.ResponseWriter, r *http.Request) {
+	sessionID, ok := pathID(w, r, "sessionID")
+	if !ok {
+		return
+	}
+	var edit systemagent.SessionEdit
+	if !decodeRequest(w, r, 4_000, &edit) {
+		respond.Error(w, http.StatusBadRequest, "Invalid Agent session update.", "INVALID_AGENT_INPUT")
+		return
+	}
+	session, err := h.service.UpdateSession(r.Context(), sessionID, edit)
+	writeJSON(w, http.StatusOK, session, err)
+}
+
+func (h handlers) deleteSession(w http.ResponseWriter, r *http.Request) {
+	sessionID, ok := pathID(w, r, "sessionID")
+	if !ok {
+		return
+	}
+	if err := h.service.DeleteSession(r.Context(), sessionID); err != nil {
+		writeError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h handlers) history(w http.ResponseWriter, r *http.Request) {
@@ -84,9 +121,7 @@ func (h handlers) submit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var submission systemagent.Submission
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 96_000))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&submission); err != nil || !errors.Is(decoder.Decode(new(any)), io.EOF) {
+	if !decodeRequest(w, r, 96_000, &submission) {
 		respond.Error(w, http.StatusBadRequest, "Invalid Agent turn request.", "INVALID_AGENT_INPUT")
 		return
 	}
@@ -161,6 +196,12 @@ func beforeCursor(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	return id, true
 }
 
+func decodeRequest(w http.ResponseWriter, r *http.Request, limit int64, out any) bool {
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
+	decoder.DisallowUnknownFields()
+	return decoder.Decode(out) == nil && errors.Is(decoder.Decode(new(any)), io.EOF)
+}
+
 func writeJSON(w http.ResponseWriter, status int, data any, err error) {
 	if err != nil {
 		writeError(w, err)
@@ -173,9 +214,9 @@ func writeError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		respond.Error(w, http.StatusNotFound, "Agent session or turn not found.", "AGENT_NOT_FOUND")
-	case errors.Is(err, systemagent.ErrSubmissionConflict), errors.Is(err, systemagent.ErrConflict):
+	case errors.Is(err, systemagent.ErrSubmissionConflict), errors.Is(err, systemagent.ErrConflict), errors.Is(err, systemagent.ErrArchivedSession):
 		respond.Error(w, http.StatusConflict, err.Error(), "AGENT_CONFLICT")
-	case errors.Is(err, systemagent.ErrInvalidInput):
+	case errors.Is(err, systemagent.ErrInvalidInput), errors.Is(err, systemagent.ErrInvalidSessionEdit):
 		respond.Error(w, http.StatusBadRequest, err.Error(), "INVALID_AGENT_INPUT")
 	case errors.Is(err, systemagent.ErrModelMissing):
 		respond.Error(w, http.StatusConflict, err.Error(), "AGENT_MODEL_REQUIRED")

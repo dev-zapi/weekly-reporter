@@ -8,7 +8,8 @@ SELECT * FROM agent_sessions WHERE id = ?;
 
 -- name: ListAgentSessions :many
 SELECT * FROM agent_sessions
-WHERE (sqlc.arg(before_id) = 0 OR id < sqlc.arg(before_id))
+WHERE archived = sqlc.arg(archived)
+  AND (sqlc.arg(before_id) = 0 OR id < sqlc.arg(before_id))
 ORDER BY id DESC
 LIMIT sqlc.arg(page_size);
 
@@ -19,10 +20,25 @@ SET version = version + 1, updated_at = sqlc.arg(updated_at),
 WHERE id = sqlc.arg(id)
 RETURNING *;
 
+-- name: UpdateAgentSession :one
+UPDATE agent_sessions
+SET title = sqlc.arg(title), archived = sqlc.arg(archived),
+    version = version + 1, updated_at = sqlc.arg(updated_at)
+WHERE id = sqlc.arg(id)
+RETURNING *;
+
+-- name: DeleteAgentSession :exec
+DELETE FROM agent_sessions WHERE id = ?;
+
 -- name: CreateAgentTurn :one
 INSERT INTO agent_turns (
-    session_id, sequence, client_submission_id, message, time_zone, status, protocol, model, created_at
-) VALUES (?, ?, ?, ?, ?, 'running', ?, ?, ?)
+    session_id, sequence, client_submission_id, message, time_zone, status, protocol, model, created_at, expected_session_version
+) VALUES (
+    sqlc.arg(session_id),
+    (SELECT coalesce(max(sequence), 0) + 1 FROM agent_turns WHERE session_id = sqlc.arg(session_id)),
+    sqlc.arg(client_submission_id), sqlc.arg(message), sqlc.arg(time_zone), 'running',
+    sqlc.arg(protocol), sqlc.arg(model), sqlc.arg(created_at), sqlc.arg(expected_session_version)
+)
 RETURNING *;
 
 -- name: GetAgentTurn :one

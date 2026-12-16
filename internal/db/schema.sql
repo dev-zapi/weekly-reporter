@@ -9,7 +9,7 @@ CREATE TABLE agent_sessions (
     version INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
-);
+, archived BOOLEAN NOT NULL DEFAULT FALSE);
 
 CREATE TABLE agent_turns (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -24,7 +24,7 @@ CREATE TABLE agent_turns (
     steps_json TEXT NOT NULL DEFAULT '[]',
     error_message TEXT,
     created_at INTEGER NOT NULL,
-    finished_at INTEGER,
+    finished_at INTEGER, expected_session_version INTEGER NOT NULL DEFAULT 0,
     UNIQUE (session_id, sequence),
     UNIQUE (session_id, client_submission_id)
 );

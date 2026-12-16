@@ -1,0 +1,129 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/dev-zapi/weekly-reporter/internal/aiclient"
+	"github.com/dev-zapi/weekly-reporter/internal/db"
+)
+
+const (
+	conservativeContextWindow = 32_768
+	contextSafetyMargin       = 4_096
+	messageOverhead           = 32
+	contextLimitMessage       = "This session reached the model context limit. Start a new session to continue from the saved progress."
+)
+
+var errContextLimit = errors.New("Agent transcript exceeds input budget")
+
+func modelInputBudget(outputTokens int) int {
+	// For models with an unknown tokenizer, budget one token per UTF-8 byte
+	// and reserve space for the output, registered schema, and framing.
+	tools, _ := json.Marshal([]aiclient.Tool{eventTool})
+	return conservativeContextWindow - outputTokens - contextSafetyMargin - len(tools)
+}
+
+func (s *Service) transcript(ctx context.Context, sessionID, sequence int64, systemBytes int, message string, budget int) ([]aiclient.TranscriptMessage, int, error) {
+	size := systemBytes + len(message) + 2*messageOverhead
+	batches := [][]aiclient.TranscriptMessage{}
+	compacting := false
+	for {
+		rows, err := s.queries.ListAgentTurns(ctx, db.ListAgentTurnsParams{
+			SessionID: sessionID, BeforeSequence: sequence, PageSize: historyPageSize,
+		})
+		if err != nil {
+			return nil, 0, err
+		}
+		for _, row := range rows {
+			turn, err := turnFromRow(row)
+			if err != nil {
+				return nil, 0, err
+			}
+			var batch []aiclient.TranscriptMessage
+			var batchSize int
+			if !compacting {
+				batch, batchSize = turn.transcript()
+				compacting = len(batches) > 0 && size+batchSize > budget/2
+			}
+			if compacting {
+				batch, batchSize = turn.compactTranscript()
+			}
+			if size+batchSize > budget {
+				return nil, 0, errContextLimit
+			}
+			batches = append(batches, batch)
+			size += batchSize
+			sequence = row.Sequence
+		}
+		if len(rows) < historyPageSize {
+			break
+		}
+	}
+	slices.Reverse(batches)
+	history := slices.Concat(batches...)
+	history = append(history, aiclient.TranscriptMessage{Role: "user", Text: message})
+	return history, size, nil
+}
+
+func (turn Turn) transcript() ([]aiclient.TranscriptMessage, int) {
+	history := []aiclient.TranscriptMessage{{Role: "user", Text: turn.Message}}
+	size := len(turn.Message) + messageOverhead
+	for i, step := range turn.Steps {
+		if step.Text == "" && len(step.Tools) == 0 {
+			continue
+		}
+		message := aiclient.TranscriptMessage{Role: "assistant", Text: step.Text}
+		size += len(step.Text) + messageOverhead
+		for j, record := range step.Tools {
+			id := fmt.Sprintf("agent_%d_%d_%d", turn.ID, i, j)
+			input := strings.TrimSpace(record.Input)
+			if !strings.HasPrefix(input, "{") || !json.Valid([]byte(input)) {
+				input = "{}"
+			}
+			output := record.output()
+			message.ToolCalls = append(message.ToolCalls, aiclient.StepToolCall{ID: id, Name: record.Name, Input: input})
+			message.FunctionOutputs = append(message.FunctionOutputs, aiclient.FunctionOutputItem{CallID: id, Name: record.Name, Output: output})
+			size += toolPairSize(id, record.Name, input, output)
+		}
+		history = append(history, message)
+	}
+	return history, size
+}
+
+func toolPairSize(id, name, input, output string) int {
+	return 2*(len(id)+len(name)+messageOverhead) + len(input) + len(output)
+}
+
+func (turn Turn) compactTranscript() ([]aiclient.TranscriptMessage, int) {
+	// Retain the request, decisions, and exact tool references from older
+	// turns. The timeline bodies remain available in the stored receipts.
+	archive := turn
+	archive.Message = ""
+	archive.Steps = slices.Clone(turn.Steps)
+	for i, step := range archive.Steps {
+		archive.Steps[i].Tools = slices.Clone(step.Tools)
+		for j, record := range step.Tools {
+			if record.Receipt == nil {
+				continue
+			}
+			receipt := *record.Receipt
+			receipt.Events = slices.Clone(receipt.Events)
+			for k := range receipt.Events {
+				receipt.Events[k].Content = ""
+				receipt.Events[k].Truncated = false
+			}
+			archive.Steps[i].Tools[j].Receipt = &receipt
+		}
+	}
+	raw, _ := json.Marshal(archive)
+	summary := "Archived turn. Tool results retain the original query, event references and cursors. Timeline event bodies are omitted.\n" + string(raw)
+	return []aiclient.TranscriptMessage{
+		{Role: "user", Text: turn.Message},
+		{Role: "assistant", Text: summary},
+	}, len(turn.Message) + len(summary) + 2*messageOverhead
+}
