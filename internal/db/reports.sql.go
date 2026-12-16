@@ -889,6 +889,75 @@ func (q *Queries) ListRawEventsBetweenForReportRoutes(ctx context.Context, arg L
 	return items, nil
 }
 
+const listReportDeletionDependencies = `-- name: ListReportDeletionDependencies :many
+SELECT kind, dependency_id, state FROM (
+  SELECT 'annotation' AS kind, report_annotations.id AS dependency_id, CAST(report_annotations.revision AS TEXT) AS state
+  FROM report_annotations
+  WHERE report_annotations.variant_id IN (
+    SELECT report_annotation_counters.variant_id FROM report_annotation_counters
+    WHERE report_annotation_counters.report_id = ?1
+  )
+  UNION ALL
+  SELECT 'annotation_counter', report_annotation_counters.variant_id, CAST(report_annotation_counters.last_number AS TEXT)
+  FROM report_annotation_counters WHERE report_annotation_counters.report_id = ?1
+  UNION ALL
+  SELECT 'generation_session', generation_sessions.id, CAST(generation_sessions.updated_at AS TEXT) || ':' || generation_sessions.status
+  FROM generation_sessions WHERE generation_sessions.report_id = ?1
+  UNION ALL
+  SELECT 'generation_turn', generation_turns.id, generation_turns.status
+  FROM generation_turns JOIN generation_sessions ON generation_sessions.id = generation_turns.session_id
+  WHERE generation_sessions.report_id = ?1
+  UNION ALL
+  SELECT 'generation_proposal', generation_proposals.id, generation_proposals.status
+  FROM generation_proposals JOIN generation_sessions ON generation_sessions.id = generation_proposals.session_id
+  WHERE generation_sessions.report_id = ?1
+  UNION ALL
+  SELECT 'generation_message', generation_message_parts.id, ''
+  FROM generation_message_parts JOIN generation_sessions ON generation_sessions.id = generation_message_parts.session_id
+  WHERE generation_sessions.report_id = ?1
+  UNION ALL
+  SELECT 'generation_override', generation_plan_overrides.id, ''
+  FROM generation_plan_overrides JOIN generation_sessions ON generation_sessions.id = generation_plan_overrides.session_id
+  WHERE generation_sessions.report_id = ?1
+  UNION ALL
+  SELECT 'generation_judgment', generation_plan_judgments.id, ''
+  FROM generation_plan_judgments JOIN generation_sessions ON generation_sessions.id = generation_plan_judgments.session_id
+  WHERE generation_sessions.report_id = ?1
+  UNION ALL
+  SELECT 'source_snapshot', report_event_snapshots.id, ''
+  FROM report_event_snapshots WHERE report_event_snapshots.report_id = ?1
+) ORDER BY kind, dependency_id
+`
+
+type ListReportDeletionDependenciesRow struct {
+	Kind         string `json:"kind"`
+	DependencyID int64  `json:"dependency_id"`
+	State        string `json:"state"`
+}
+
+func (q *Queries) ListReportDeletionDependencies(ctx context.Context, reportID int64) ([]ListReportDeletionDependenciesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listReportDeletionDependencies, reportID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListReportDeletionDependenciesRow{}
+	for rows.Next() {
+		var i ListReportDeletionDependenciesRow
+		if err := rows.Scan(&i.Kind, &i.DependencyID, &i.State); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listReportSnapshotsForReportRoutes = `-- name: ListReportSnapshotsForReportRoutes :many
 SELECT id, report_id, raw_event_id, event_time, source, content, CAST(metadata AS BLOB) AS metadata,
        project_scope, leadership_included, personal_included, source_revision, created_at
@@ -1232,8 +1301,8 @@ func (q *Queries) UpdateReportLegacyFinal(ctx context.Context, arg UpdateReportL
 
 const updateReportTitleForReportRoutes = `-- name: UpdateReportTitleForReportRoutes :one
 UPDATE reports
-SET title = ?, updated_at = ?
-WHERE id = ?
+SET title = COALESCE(NULLIF(CAST(?1 AS TEXT), ''), title), updated_at = ?2
+WHERE id = ?3
 RETURNING id, title, content, week_start, week_end, created_at, updated_at, ai_style_override, legacy_final_revision
 `
 

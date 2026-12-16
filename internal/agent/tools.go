@@ -12,6 +12,7 @@ import (
 	"github.com/dev-zapi/weekly-reporter/internal/api/events"
 	"github.com/dev-zapi/weekly-reporter/internal/api/tags"
 	"github.com/dev-zapi/weekly-reporter/internal/db"
+	"github.com/dev-zapi/weekly-reporter/internal/engine/tools"
 	"github.com/dev-zapi/weekly-reporter/internal/wiretime"
 )
 
@@ -22,6 +23,9 @@ var agentTools = []aiclient.Tool{
 	plansTool,
 	planCommentsTool,
 	collectSourcesTool,
+	reportsTool,
+	reportHistoryListTool,
+	reportHistoryContentTool,
 	{
 		Name:        "tags",
 		Description: "List timeline tags and their event counts. Propose a global tag rename or removal for browser review.",
@@ -67,6 +71,9 @@ func (s *Service) runTool(
 	ctx context.Context, prepared PreparedTurn, turn *Turn, record *ToolRecord,
 	evidence *ChangeEvidence, save func(*db.Queries) error,
 ) error {
+	if record.Name == tools.ReportListToolName || record.Name == tools.ReportContentToolName {
+		return s.readReportHistory(ctx, record)
+	}
 	var input toolInput
 	if err := decodeObject(record.Input, &input); err != nil {
 		record.Error = fmt.Sprintf("invalid %s arguments: %v", record.Name, err)
@@ -77,6 +84,9 @@ func (s *Service) runTool(
 		return nil
 	}
 
+	if record.Name == reportsTool.Name {
+		return s.runReportTool(ctx, prepared, turn, record, input, evidence, save)
+	}
 	operation := record.Name + "." + input.Operation
 	switch operation {
 	case syncOperation:

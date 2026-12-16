@@ -10,6 +10,7 @@ import (
 	"log"
 	"math"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -207,7 +208,7 @@ func normalizeFilters(input ReportListInput, sessionReportID int64) (AppliedRepo
 
 	if relation == "previous_adjacent" {
 		// ts: !Number.isInteger(relativeToReportId) || relativeToReportId !== sessionReportId
-		if input.RelativeToReportID == nil ||
+		if sessionReportID <= 0 || input.RelativeToReportID == nil ||
 			*input.RelativeToReportID != math.Trunc(*input.RelativeToReportID) ||
 			*input.RelativeToReportID != float64(sessionReportID) {
 			result := invalid("previous_adjacent requires relativeToReportId to be the current session report")
@@ -424,33 +425,61 @@ func QueryReportListForSession(ctx context.Context, queries *db.Queries, session
 		return queryFailed("Failed to query historical reports")
 	}
 
-	relativeWeekStart, err := queries.GetReportWeekStartForQueryTools(ctx, session.ReportID)
-	if err != nil {
+	return queryReportList(ctx, queries, ReportHistoryScope{ReportID: session.ReportID, Audience: session.Variant}, input, false)
+}
+
+// ReportHistoryScope is selected by the application from the current report-writing target.
+type ReportHistoryScope struct {
+	ReportID int64
+	Audience string
+}
+
+func (s ReportHistoryScope) validAudience() bool {
+	return s.Audience == "personal" || s.Audience == "leadership"
+}
+
+func QueryReportListForAudience(ctx context.Context, queries *db.Queries, scope ReportHistoryScope, input ReportListInput) ReportListToolResult {
+	if !scope.validAudience() {
+		return invalid("a personal or leadership audience is required")
+	}
+	return queryReportList(ctx, queries, scope, input, true)
+}
+
+func queryReportList(ctx context.Context, queries *db.Queries, scope ReportHistoryScope, input ReportListInput, includeExternal bool) ReportListToolResult {
+	var relativeWeekStart string
+	if scope.ReportID != 0 {
+		var err error
+		relativeWeekStart, err = queries.GetReportWeekStartForQueryTools(ctx, scope.ReportID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return queryFailed("Current session report is unavailable")
 		}
-		log.Printf("[generation] Report list query failed: %v", err)
-		return queryFailed("Failed to query historical reports")
+		if err != nil {
+			log.Printf("[generation] Report list query failed: %v", err)
+			return queryFailed("Failed to query historical reports")
+		}
 	}
 
-	filters, invalidResult := normalizeFilters(input, session.ReportID)
+	filters, invalidResult := normalizeFilters(input, scope.ReportID)
 	if invalidResult != nil {
 		return *invalidResult
 	}
 
-	authorizedRows, err := queries.ListAuthorizedReportVariantsForQueryTools(ctx, db.ListAuthorizedReportVariantsForQueryToolsParams{
-		Variant:  session.Variant,
-		Statuses: filters.Statuses,
-	})
+	authorizedRows, err := queries.ListReportHistoryVariants(ctx, scope.Audience)
 	if err != nil {
 		log.Printf("[generation] Report list query failed: %v", err)
 		return queryFailed("Failed to query historical reports")
 	}
 	authorized := make([]authorizedReportRow, 0, len(authorizedRows))
 	for _, row := range authorizedRows {
+		if !slices.Contains(filters.Statuses, row.FinalStatus) || (!includeExternal && row.AcceptedProposalID == nil) {
+			continue
+		}
 		content := ""
 		if row.FinalContent != nil {
 			content = *row.FinalContent
+		}
+		if includeExternal && jsstr.Trim(content) == "" {
+			continue
 		}
 		authorized = append(authorized, authorizedReportRow{
 			ReportID:     row.ReportID,
@@ -465,7 +494,7 @@ func QueryReportListForSession(ctx context.Context, queries *db.Queries, session
 	}
 
 	if filters.IncludeLegacy {
-		if session.Variant != "personal" {
+		if scope.Audience != "personal" {
 			return ReportListToolResult{OK: false, Error: &ToolError{
 				Code:    ErrorCodeNotAvailable,
 				Message: "legacy report history is available only to personal generation sessions",
@@ -506,14 +535,15 @@ func QueryReportListForSession(ctx context.Context, queries *db.Queries, session
 		}
 	}
 
-	// ts 无条件计算 expectedPreviousEnd：parseISO(week_start) - 1 天。
-	previous, err := time.Parse("2006-01-02", relativeWeekStart)
-	if err != nil {
-		// date-fns 对非法输入会在 format() 抛 RangeError，外层 catch 归成 QUERY_FAILED。
-		log.Printf("[generation] Report list query failed: %v", err)
-		return queryFailed("Failed to query historical reports")
+	var expectedPreviousEnd string
+	if relativeWeekStart != "" {
+		previous, err := time.Parse("2006-01-02", relativeWeekStart)
+		if err != nil {
+			log.Printf("[generation] Report list query failed: %v", err)
+			return queryFailed("Failed to query historical reports")
+		}
+		expectedPreviousEnd = previous.AddDate(0, 0, -1).Format("2006-01-02")
 	}
-	expectedPreviousEnd := previous.AddDate(0, 0, -1).Format("2006-01-02")
 
 	var cursor *cursorValue
 	if filters.Cursor != nil {
@@ -522,6 +552,9 @@ func QueryReportListForSession(ctx context.Context, queries *db.Queries, session
 
 	matching := make([]authorizedReportRow, 0, len(authorized))
 	for _, row := range authorized {
+		if includeExternal && row.ReportID == scope.ReportID {
+			continue
+		}
 		if filters.Relation == "previous_adjacent" {
 			if row.IsLegacy || row.WeekEnd != expectedPreviousEnd {
 				continue

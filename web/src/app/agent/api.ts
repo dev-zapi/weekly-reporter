@@ -81,6 +81,9 @@ export type WriteReceipt = {
 } | {
   operation: 'plan_comments.add'
   result: { content: string; planItemId: number }
+} | {
+  operation: 'reports.create'
+  result: { title: string; weekStart: string; weekEnd: string }
 })
 
 export type SyncBranchReceipt = {

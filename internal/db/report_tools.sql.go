@@ -7,7 +7,6 @@ package db
 
 import (
 	"context"
-	"strings"
 )
 
 const getGenerationSessionAudienceForQueryTools = `-- name: GetGenerationSessionAudienceForQueryTools :one
@@ -121,7 +120,7 @@ func (q *Queries) GetReportWeekStartForQueryTools(ctx context.Context, id int64)
 	return week_start, err
 }
 
-const listAuthorizedReportVariantsForQueryTools = `-- name: ListAuthorizedReportVariantsForQueryTools :many
+const listReportHistoryVariants = `-- name: ListReportHistoryVariants :many
 SELECT reports.id AS report_id,
        reports.title AS title,
        reports.week_start AS week_start,
@@ -129,56 +128,37 @@ SELECT reports.id AS report_id,
        report_variants.variant AS audience,
        report_variants.final_status AS final_status,
        report_variants.final_content AS final_content,
+       report_variants.accepted_proposal_id AS accepted_proposal_id,
        report_variants.updated_at AS updated_at
 FROM report_variants
 JOIN reports ON reports.id = report_variants.report_id
 WHERE report_variants.variant = ?
-  AND report_variants.final_status IN (/*SLICE:statuses*/?)
   AND report_variants.final_content IS NOT NULL
-  AND report_variants.accepted_proposal_id IS NOT NULL
+  AND report_variants.final_status IN ('current', 'stale')
 ORDER BY reports.week_end DESC, reports.id DESC
 `
 
-type ListAuthorizedReportVariantsForQueryToolsParams struct {
-	Variant  string   `json:"variant"`
-	Statuses []string `json:"statuses"`
+type ListReportHistoryVariantsRow struct {
+	ReportID           int64   `json:"report_id"`
+	Title              string  `json:"title"`
+	WeekStart          string  `json:"week_start"`
+	WeekEnd            string  `json:"week_end"`
+	Audience           string  `json:"audience"`
+	FinalStatus        string  `json:"final_status"`
+	FinalContent       *string `json:"final_content"`
+	AcceptedProposalID *int64  `json:"accepted_proposal_id"`
+	UpdatedAt          int64   `json:"updated_at"`
 }
 
-type ListAuthorizedReportVariantsForQueryToolsRow struct {
-	ReportID     int64   `json:"report_id"`
-	Title        string  `json:"title"`
-	WeekStart    string  `json:"week_start"`
-	WeekEnd      string  `json:"week_end"`
-	Audience     string  `json:"audience"`
-	FinalStatus  string  `json:"final_status"`
-	FinalContent *string `json:"final_content"`
-	UpdatedAt    int64   `json:"updated_at"`
-}
-
-// The tool's authorized audience list: adopted (accepted_proposal_id set)
-// finals of the session audience. Order mirrors drizzle's
-// orderBy(desc(weekEnd), desc(id)); the Go side re-sorts after appending
-// legacy rows, exactly like the TypeScript source.
-func (q *Queries) ListAuthorizedReportVariantsForQueryTools(ctx context.Context, arg ListAuthorizedReportVariantsForQueryToolsParams) ([]ListAuthorizedReportVariantsForQueryToolsRow, error) {
-	query := listAuthorizedReportVariantsForQueryTools
-	var queryParams []interface{}
-	queryParams = append(queryParams, arg.Variant)
-	if len(arg.Statuses) > 0 {
-		for _, v := range arg.Statuses {
-			queryParams = append(queryParams, v)
-		}
-		query = strings.Replace(query, "/*SLICE:statuses*/?", strings.Repeat(",?", len(arg.Statuses))[1:], 1)
-	} else {
-		query = strings.Replace(query, "/*SLICE:statuses*/?", "NULL", 1)
-	}
-	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+func (q *Queries) ListReportHistoryVariants(ctx context.Context, variant string) ([]ListReportHistoryVariantsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listReportHistoryVariants, variant)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListAuthorizedReportVariantsForQueryToolsRow{}
+	items := []ListReportHistoryVariantsRow{}
 	for rows.Next() {
-		var i ListAuthorizedReportVariantsForQueryToolsRow
+		var i ListReportHistoryVariantsRow
 		if err := rows.Scan(
 			&i.ReportID,
 			&i.Title,
@@ -187,6 +167,7 @@ func (q *Queries) ListAuthorizedReportVariantsForQueryTools(ctx context.Context,
 			&i.Audience,
 			&i.FinalStatus,
 			&i.FinalContent,
+			&i.AcceptedProposalID,
 			&i.UpdatedAt,
 		); err != nil {
 			return nil, err

@@ -35,8 +35,8 @@ LIMIT 1;
 
 -- name: UpdateReportTitleForReportRoutes :one
 UPDATE reports
-SET title = ?, updated_at = ?
-WHERE id = ?
+SET title = COALESCE(NULLIF(CAST(sqlc.arg('title') AS TEXT), ''), title), updated_at = sqlc.arg('updated_at')
+WHERE id = sqlc.arg('id')
 RETURNING *;
 
 -- name: UpdateReportContentForReportRoutes :one
@@ -254,3 +254,42 @@ SELECT id, session_id, tool_name, CAST(parameters AS BLOB) AS parameters, called
 FROM generation_query_snapshots
 WHERE session_id = ?
 ORDER BY id ASC;
+
+-- name: ListReportDeletionDependencies :many
+SELECT kind, dependency_id, state FROM (
+  SELECT 'annotation' AS kind, report_annotations.id AS dependency_id, CAST(report_annotations.revision AS TEXT) AS state
+  FROM report_annotations
+  WHERE report_annotations.variant_id IN (
+    SELECT report_annotation_counters.variant_id FROM report_annotation_counters
+    WHERE report_annotation_counters.report_id = sqlc.arg('report_id')
+  )
+  UNION ALL
+  SELECT 'annotation_counter', report_annotation_counters.variant_id, CAST(report_annotation_counters.last_number AS TEXT)
+  FROM report_annotation_counters WHERE report_annotation_counters.report_id = sqlc.arg('report_id')
+  UNION ALL
+  SELECT 'generation_session', generation_sessions.id, CAST(generation_sessions.updated_at AS TEXT) || ':' || generation_sessions.status
+  FROM generation_sessions WHERE generation_sessions.report_id = sqlc.arg('report_id')
+  UNION ALL
+  SELECT 'generation_turn', generation_turns.id, generation_turns.status
+  FROM generation_turns JOIN generation_sessions ON generation_sessions.id = generation_turns.session_id
+  WHERE generation_sessions.report_id = sqlc.arg('report_id')
+  UNION ALL
+  SELECT 'generation_proposal', generation_proposals.id, generation_proposals.status
+  FROM generation_proposals JOIN generation_sessions ON generation_sessions.id = generation_proposals.session_id
+  WHERE generation_sessions.report_id = sqlc.arg('report_id')
+  UNION ALL
+  SELECT 'generation_message', generation_message_parts.id, ''
+  FROM generation_message_parts JOIN generation_sessions ON generation_sessions.id = generation_message_parts.session_id
+  WHERE generation_sessions.report_id = sqlc.arg('report_id')
+  UNION ALL
+  SELECT 'generation_override', generation_plan_overrides.id, ''
+  FROM generation_plan_overrides JOIN generation_sessions ON generation_sessions.id = generation_plan_overrides.session_id
+  WHERE generation_sessions.report_id = sqlc.arg('report_id')
+  UNION ALL
+  SELECT 'generation_judgment', generation_plan_judgments.id, ''
+  FROM generation_plan_judgments JOIN generation_sessions ON generation_sessions.id = generation_plan_judgments.session_id
+  WHERE generation_sessions.report_id = sqlc.arg('report_id')
+  UNION ALL
+  SELECT 'source_snapshot', report_event_snapshots.id, ''
+  FROM report_event_snapshots WHERE report_event_snapshots.report_id = sqlc.arg('report_id')
+) ORDER BY kind, dependency_id;

@@ -61,6 +61,18 @@ CREATE TABLE agent_write_receipts (
     UNIQUE (turn_id, operation, request_key)
 );
 
+CREATE TABLE agent_writing_materials (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    turn_id INTEGER NOT NULL REFERENCES agent_turns(id) ON DELETE CASCADE,
+    tool_call_id TEXT NOT NULL,
+    report_id INTEGER NOT NULL,
+    audience TEXT NOT NULL CHECK (audience IN ('leadership', 'personal')),
+    source_revision INTEGER NOT NULL,
+    material_json TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    UNIQUE (turn_id, tool_call_id)
+);
+
 CREATE TABLE "ai_config" (
 	"id" integer PRIMARY KEY AUTOINCREMENT NOT NULL,
 	"protocol" text DEFAULT 'openai-compatible' NOT NULL,
@@ -433,6 +445,8 @@ END;
 CREATE UNIQUE INDEX agent_turns_active_session ON agent_turns(session_id) WHERE status = 'running';
 
 CREATE INDEX agent_write_receipts_resource ON agent_write_receipts(operation, resource_id);
+
+CREATE INDEX agent_writing_materials_report ON agent_writing_materials(report_id);
 
 CREATE UNIQUE INDEX "ai_styles_key_unique" ON "ai_styles" ("key");
 
