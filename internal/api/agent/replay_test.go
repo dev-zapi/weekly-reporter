@@ -16,7 +16,8 @@ import (
 )
 
 func TestAgentReplaysAndCompactsPersistedToolReads(t *testing.T) {
-	const firstQuery = `{"operation":"list","params":{"date":"2026-12-09T00:00:00Z","limit":20}}`
+	// Keep the large read below the active turn budget as tool schemas grow.
+	const firstQuery = `{"operation":"list","params":{"date":"2026-12-09T00:00:00Z","limit":12}}`
 	const secondQuery = `{"operation":"list","params":{"date":"2026-12-09T00:00:00Z","limit":1}}`
 	const original = "Keep using the original date and order."
 	const decision = "Use newest-first order for follow-up."
@@ -48,7 +49,7 @@ func TestAgentReplaysAndCompactsPersistedToolReads(t *testing.T) {
 	})
 	configureAgentModel(t, router)
 	var newestID int64
-	for i := 0; i < 21; i++ {
+	for i := 0; i < 13; i++ {
 		event := agentRequest(t, router, http.MethodPost, "/api/events", fmt.Sprintf(
 			`{"content":%q,"eventTime":"2026-12-09T10:%02d:00Z"}`, longEvidence, i,
 		), http.StatusCreated)

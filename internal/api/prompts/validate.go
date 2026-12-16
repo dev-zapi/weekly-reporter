@@ -27,10 +27,10 @@ type optionalBool struct {
 	Present bool
 }
 
-// aiStyleInput 是 aiStyleSchema.parse（full）或 .partial().parse 的结果。
+// StyleInput 是 aiStyleSchema.parse（full）或 .partial().parse 的结果。
 //
 // An explicit temperature is accepted for legacy callers. Omitted updates keep the historical value.
-type aiStyleInput struct {
+type StyleInput struct {
 	Key            optionalString
 	Label          optionalString
 	SystemPrompt   optionalString
@@ -41,52 +41,52 @@ type aiStyleInput struct {
 	IsDefault      optionalBool
 }
 
-// parseAIStyleBody 复刻 aiStyleSchema.parse(body)（POST 用，全部必填项校验）。
-func parseAIStyleBody(body any) (aiStyleInput, bool) {
-	input, ok := parseAIStylePartialBody(body)
+// ParseStyleCreate 复刻 aiStyleSchema.parse(body)（POST 用，全部必填项校验）。
+func ParseStyleCreate(body any) (StyleInput, bool) {
+	input, ok := ParseStyleUpdate(body)
 	if !ok {
-		return aiStyleInput{}, false
+		return StyleInput{}, false
 	}
 	if !input.Key.Present || !input.Label.Present || !input.SystemPrompt.Present {
-		return aiStyleInput{}, false
+		return StyleInput{}, false
 	}
 	return input, true
 }
 
-// parseAIStylePartialBody 复刻 aiStyleSchema.partial().parse(body)（PUT 用）。
-func parseAIStylePartialBody(body any) (aiStyleInput, bool) {
+// ParseStyleUpdate 复刻 aiStyleSchema.partial().parse(body)（PUT 用）。
+func ParseStyleUpdate(body any) (StyleInput, bool) {
 	object, ok := body.(map[string]any)
 	if !ok {
-		return aiStyleInput{}, false
+		return StyleInput{}, false
 	}
 
-	input := aiStyleInput{Temperature: temperatureDefault}
+	input := StyleInput{Temperature: temperatureDefault}
 
 	if raw, present := object["key"]; present {
 		str, ok := raw.(string)
 		if !ok || jsstr.UTF16Len(str) < 1 || jsstr.UTF16Len(str) > 50 || !isStyleKey(str) {
-			return aiStyleInput{}, false
+			return StyleInput{}, false
 		}
 		input.Key = optionalString{Value: str, Present: true}
 	}
 	if raw, present := object["label"]; present {
 		str, ok := raw.(string)
 		if !ok || jsstr.UTF16Len(str) < 1 || jsstr.UTF16Len(str) > 50 {
-			return aiStyleInput{}, false
+			return StyleInput{}, false
 		}
 		input.Label = optionalString{Value: str, Present: true}
 	}
 	if raw, present := object["systemPrompt"]; present {
 		str, ok := raw.(string)
 		if !ok || jsstr.UTF16Len(str) < 1 || jsstr.UTF16Len(str) > 5000 {
-			return aiStyleInput{}, false
+			return StyleInput{}, false
 		}
 		input.SystemPrompt = optionalString{Value: str, Present: true}
 	}
 	if raw, present := object["temperature"]; present {
 		number, ok := raw.(float64)
 		if !ok || math.IsNaN(number) || math.IsInf(number, 0) || number < 0 || number > 2 {
-			return aiStyleInput{}, false
+			return StyleInput{}, false
 		}
 		input.Temperature = number
 		input.HasTemperature = true
@@ -94,21 +94,21 @@ func parseAIStylePartialBody(body any) (aiStyleInput, bool) {
 	if raw, present := object["detailLevel"]; present {
 		str, ok := raw.(string)
 		if !ok || !isDetailLevel(str) {
-			return aiStyleInput{}, false
+			return StyleInput{}, false
 		}
 		input.DetailLevel = optionalString{Value: str, Present: true}
 	}
 	if raw, present := object["resultOriented"]; present {
 		str, ok := raw.(string)
 		if !ok || !isDetailLevel(str) {
-			return aiStyleInput{}, false
+			return StyleInput{}, false
 		}
 		input.ResultOriented = optionalString{Value: str, Present: true}
 	}
 	if raw, present := object["isDefault"]; present {
 		value, ok := raw.(bool)
 		if !ok {
-			return aiStyleInput{}, false
+			return StyleInput{}, false
 		}
 		input.IsDefault = optionalBool{Value: value, Present: true}
 	}

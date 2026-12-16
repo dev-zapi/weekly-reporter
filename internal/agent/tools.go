@@ -16,6 +16,8 @@ import (
 )
 
 var agentTools = []aiclient.Tool{
+	templatesTool,
+	stylesTool,
 	eventTool,
 	collectSourcesTool,
 	{
@@ -77,6 +79,14 @@ func (s *Service) runTool(
 	switch operation {
 	case syncOperation:
 		return s.proposeSync(ctx, prepared, turn, record, input, evidence, save)
+	case "templates.create", "templates.clone", "templates.update", "templates.delete",
+		"ai_styles.create", "ai_styles.update", "ai_styles.delete", "ai_styles.set_default":
+		var params materialArgs
+		if err := json.Unmarshal(input.Params, &params); err != nil {
+			record.Error = "params must be an object"
+			return nil
+		}
+		return s.proposeChange(ctx, prepared.sessionID, turn, record, operation, params, input.Reason, evidence, save)
 	case "events.create":
 		return s.appendManualEvent(ctx, prepared, turn, record, input.Params, input.Reason, evidence, save)
 	case "events.update", "events.delete", "tags.rename", "tags.delete":
@@ -87,7 +97,9 @@ func (s *Service) runTool(
 		}
 		return s.proposeChange(ctx, prepared.sessionID, turn, record, operation, params, input.Reason,
 			evidence, save)
-	case "events.list", "events.get", "events.heatmap", "events.references", "tags.list", "pending_changes.list", "pending_changes.get", "collect_sources.list", "collect_sources.get":
+	case "events.list", "events.get", "events.heatmap", "events.references", "tags.list",
+		"collect_sources.list", "collect_sources.get", "templates.list", "templates.get", "ai_styles.list", "ai_styles.get",
+		"pending_changes.list", "pending_changes.get":
 		if input.Reason != "" {
 			record.Error = operation + " accepts only operation and params"
 			return nil

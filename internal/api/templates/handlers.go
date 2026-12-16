@@ -5,45 +5,13 @@ import (
 	"errors"
 	"log"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/dev-zapi/weekly-reporter/internal/api/jsdate"
-	"github.com/dev-zapi/weekly-reporter/internal/api/jsparse"
 	"github.com/dev-zapi/weekly-reporter/internal/api/respond"
 	"github.com/dev-zapi/weekly-reporter/internal/db"
-	"github.com/dev-zapi/weekly-reporter/internal/officialtemplates"
 )
-
-// templateJSON 是 templates 行的响应形状：键名与 drizzle 的属性名一致
-// （camelCase），时间列是 Date 经 JSON.stringify 得到的 ISO 字符串。
-type templateJSON struct {
-	ID               int64   `json:"id"`
-	Name             string  `json:"name"`
-	Content          string  `json:"content"`
-	Description      *string `json:"description"`
-	Tags             *string `json:"tags"`
-	SourceTemplateID *string `json:"sourceTemplateId"`
-	AiStyle          string  `json:"aiStyle"`
-	CreatedAt        string  `json:"createdAt"`
-	UpdatedAt        string  `json:"updatedAt"`
-}
-
-func toTemplateJSON(row db.Template) templateJSON {
-	return templateJSON{
-		ID:               row.ID,
-		Name:             row.Name,
-		Content:          row.Content,
-		Description:      row.Description,
-		Tags:             row.Tags,
-		SourceTemplateID: row.SourceTemplateID,
-		AiStyle:          row.AiStyle,
-		CreatedAt:        jsdate.ISOStringFromUnix(row.CreatedAt),
-		UpdatedAt:        jsdate.ISOStringFromUnix(row.UpdatedAt),
-	}
-}
 
 // listHandler 复刻 GET /api/templates：{official, user}。
 //
@@ -51,21 +19,13 @@ func toTemplateJSON(row db.Template) templateJSON {
 // rowid 顺序返回；空表回 [] 而不是 null。
 func listHandler(deps Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		rows, err := deps.Queries.ListTemplatesForTemplateRoutes(r.Context())
+		list, err := List(r.Context(), deps.Queries, "")
 		if err != nil {
 			log.Printf("GET /api/templates error: %v", err)
 			respondJSONDetails(w, http.StatusInternalServerError, "Failed to load templates", "FETCH_ERROR", err)
 			return
 		}
-
-		user := make([]templateJSON, 0, len(rows))
-		for _, row := range rows {
-			user = append(user, toTemplateJSON(row))
-		}
-		respond.JSON(w, http.StatusOK, struct {
-			Official []officialtemplates.OfficialTemplate `json:"official"`
-			User     []templateJSON                       `json:"user"`
-		}{Official: officialtemplates.All, User: user})
+		respond.JSON(w, http.StatusOK, list)
 	}
 }
 
@@ -82,26 +42,13 @@ func createHandler(deps Deps) http.HandlerFunc {
 			return
 		}
 
-		input, ok := parseTemplateBody(body)
-		if !ok {
+		template, err := PrepareCreate(body)
+		if err != nil {
 			respondValidation(w)
 			return
 		}
 
-		now := time.Now().Unix()
-		aiStyle := "formal"
-		if input.AiStyle.Present {
-			aiStyle = input.AiStyle.Value
-		}
-		row, err := deps.Queries.InsertTemplateForTemplateRoutes(r.Context(), db.InsertTemplateForTemplateRoutesParams{
-			Name:        input.Name,
-			Content:     input.Content,
-			Description: optionalPointer(input.Description),
-			Tags:        optionalPointer(input.Tags),
-			AiStyle:     aiStyle,
-			CreatedAt:   now,
-			UpdatedAt:   now,
-		})
+		row, err := Insert(r.Context(), deps.Queries, template, time.Now())
 		if err != nil {
 			log.Printf("POST /api/templates error: %v", err)
 			respond.Error(w, http.StatusInternalServerError, "Failed to create template", "CREATE_ERROR")
@@ -109,8 +56,8 @@ func createHandler(deps Deps) http.HandlerFunc {
 		}
 
 		respond.JSON(w, http.StatusCreated, struct {
-			Template templateJSON `json:"template"`
-		}{Template: toTemplateJSON(row)})
+			Template TemplateJSON `json:"template"`
+		}{Template: TemplateView(row)})
 	}
 }
 
@@ -120,7 +67,7 @@ func createHandler(deps Deps) http.HandlerFunc {
 // 返回空集，所以最终是 404 而不是 400。
 func getHandler(deps Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		row, err := getTemplate(deps, r)
+		row, err := GetUser(r.Context(), deps.Queries, chi.URLParam(r, "id"))
 		if errors.Is(err, sql.ErrNoRows) {
 			respond.Error(w, http.StatusNotFound, "Template not found", "TEMPLATE_NOT_FOUND")
 			return
@@ -131,8 +78,8 @@ func getHandler(deps Deps) http.HandlerFunc {
 		}
 
 		respond.JSON(w, http.StatusOK, struct {
-			Template templateJSON `json:"template"`
-		}{Template: toTemplateJSON(row)})
+			Template TemplateJSON `json:"template"`
+		}{Template: TemplateView(row)})
 	}
 }
 
@@ -150,67 +97,27 @@ func updateHandler(deps Deps) http.HandlerFunc {
 			return
 		}
 
-		existing, err := getTemplate(deps, r)
+		id := chi.URLParam(r, "id")
+		var row db.Template
+		err = deps.Queries.InImmediateTx(r.Context(), func(tx *db.Queries) error {
+			existing, err := GetUser(r.Context(), tx, id)
+			if err != nil {
+				return err
+			}
+			template, err := PrepareUpdate(existing, body)
+			if err != nil {
+				return err
+			}
+			row, err = Update(r.Context(), tx, template, time.Now())
+			return err
+		})
 		if errors.Is(err, sql.ErrNoRows) {
 			respond.Error(w, http.StatusNotFound, "Template not found", "TEMPLATE_NOT_FOUND")
 			return
 		}
-		if err != nil {
-			respond.Error(w, http.StatusInternalServerError, "Failed to update template", "UPDATE_ERROR")
+		if errors.Is(err, ErrValidation) {
+			respondValidation(w)
 			return
-		}
-
-		if body == nil {
-			// Object.keys(null) 在 JS 里抛 TypeError。
-			log.Printf("PUT /api/templates/[id] error: request body is null")
-			respond.Error(w, http.StatusInternalServerError, "Failed to update template", "UPDATE_ERROR")
-			return
-		}
-
-		now := time.Now().Unix()
-
-		// 两条分支写回同一组参数，只是取值规则不同：style-only 时 name/content
-		// 原样写回（与「不写」不可观测地区分），完整更新时取校验结果。drizzle 会
-		// 省略值为 undefined 的键，所以 body 是 {} 时等价于只更新 updated_at。
-		var row db.Template
-		if isStyleOnlyUpdate(body) {
-			aiStyle, ok := parseStyleOnlyBody(body)
-			if !ok {
-				respondValidation(w)
-				return
-			}
-			styleValue := existing.AiStyle
-			if aiStyle.Present {
-				styleValue = aiStyle.Value
-			}
-			row, err = deps.Queries.UpdateTemplateForTemplateRoutes(r.Context(), db.UpdateTemplateForTemplateRoutesParams{
-				Name:        existing.Name,
-				Content:     existing.Content,
-				Description: existing.Description,
-				Tags:        existing.Tags,
-				AiStyle:     styleValue,
-				UpdatedAt:   now,
-				ID:          existing.ID,
-			})
-		} else {
-			input, ok := parseTemplateBody(body)
-			if !ok {
-				respondValidation(w)
-				return
-			}
-			aiStyle := existing.AiStyle
-			if input.AiStyle.Present {
-				aiStyle = input.AiStyle.Value
-			}
-			row, err = deps.Queries.UpdateTemplateForTemplateRoutes(r.Context(), db.UpdateTemplateForTemplateRoutesParams{
-				Name:        input.Name,
-				Content:     input.Content,
-				Description: optionalPointer(input.Description),
-				Tags:        optionalPointer(input.Tags),
-				AiStyle:     aiStyle,
-				UpdatedAt:   now,
-				ID:          existing.ID,
-			})
 		}
 		if err != nil {
 			log.Printf("PUT /api/templates/[id] error: %v", err)
@@ -219,25 +126,27 @@ func updateHandler(deps Deps) http.HandlerFunc {
 		}
 
 		respond.JSON(w, http.StatusOK, struct {
-			Template templateJSON `json:"template"`
-		}{Template: toTemplateJSON(row)})
+			Template TemplateJSON `json:"template"`
+		}{Template: TemplateView(row)})
 	}
 }
 
 // deleteHandler 复刻 DELETE /api/templates/{id}。
 func deleteHandler(deps Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		existing, err := getTemplate(deps, r)
+		id := chi.URLParam(r, "id")
+		err := deps.Queries.InImmediateTx(r.Context(), func(tx *db.Queries) error {
+			template, err := GetUser(r.Context(), tx, id)
+			if err != nil {
+				return err
+			}
+			return Delete(r.Context(), tx, template.ID)
+		})
 		if errors.Is(err, sql.ErrNoRows) {
 			respond.Error(w, http.StatusNotFound, "Template not found", "TEMPLATE_NOT_FOUND")
 			return
 		}
 		if err != nil {
-			respond.Error(w, http.StatusInternalServerError, "Failed to delete template", "DELETE_ERROR")
-			return
-		}
-
-		if err := deps.Queries.DeleteTemplateForTemplateRoutes(r.Context(), existing.ID); err != nil {
 			log.Printf("DELETE /api/templates/[id] error: %v", err)
 			respond.Error(w, http.StatusInternalServerError, "Failed to delete template", "DELETE_ERROR")
 			return
@@ -264,42 +173,23 @@ func cloneHandler(deps Deps) http.HandlerFunc {
 			return
 		}
 
-		input, ok := parseCloneBody(body)
-		if !ok {
+		var row db.Template
+		err = deps.Queries.InImmediateTx(r.Context(), func(tx *db.Queries) error {
+			template, _, err := PrepareClone(r.Context(), tx, body)
+			if err != nil {
+				return err
+			}
+			row, err = Insert(r.Context(), tx, template, time.Now())
+			return err
+		})
+		if errors.Is(err, ErrValidation) {
 			respondValidation(w)
 			return
 		}
-
-		name, content, aiStyle, found, err := resolveCloneSource(deps, r, input.SourceID)
-		if err != nil {
-			log.Printf("POST /api/templates/clone error: %v", err)
-			respond.Error(w, http.StatusInternalServerError, "Failed to clone template", "CLONE_ERROR")
-			return
-		}
-		if !found {
+		if errors.Is(err, sql.ErrNoRows) {
 			respond.Error(w, http.StatusBadRequest, "Source template not found", "TEMPLATE_NOT_FOUND")
 			return
 		}
-
-		// `validated.name || sourceTemplate.name`：空串是 falsy，回落来源值。
-		if !input.Name.Present || input.Name.Value == "" {
-			input.Name = optionalString{Value: name, Present: true}
-		}
-		if !input.Content.Present || input.Content.Value == "" {
-			input.Content = optionalString{Value: content, Present: true}
-		}
-
-		now := time.Now().Unix()
-		row, err := deps.Queries.InsertTemplateForTemplateRoutes(r.Context(), db.InsertTemplateForTemplateRoutesParams{
-			Name:             input.Name.Value,
-			Content:          input.Content.Value,
-			Description:      nil,
-			Tags:             nil,
-			SourceTemplateID: &input.SourceID,
-			AiStyle:          aiStyle,
-			CreatedAt:        now,
-			UpdatedAt:        now,
-		})
 		if err != nil {
 			log.Printf("POST /api/templates/clone error: %v", err)
 			respond.Error(w, http.StatusInternalServerError, "Failed to clone template", "CLONE_ERROR")
@@ -307,40 +197,10 @@ func cloneHandler(deps Deps) http.HandlerFunc {
 		}
 
 		respond.JSON(w, http.StatusCreated, struct {
-			Template templateJSON `json:"template"`
+			Template TemplateJSON `json:"template"`
 			Message  string       `json:"message"`
-		}{Template: toTemplateJSON(row), Message: "Template cloned successfully"})
+		}{Template: TemplateView(row), Message: "Template cloned successfully"})
 	}
-}
-
-// resolveCloneSource 复刻 clone 路由的来源解析：返回名称、正文、AI 风格。
-// 官方模板的 aiStyle 都在种子里显式给出；用户模板的 ai_style 列 NOT NULL。
-// aiStyle 为空表示需要走列默认值 'formal'；err 非 nil 表示 route.ts 的 catch
-// 分支（500 CLONE_ERROR）。
-func resolveCloneSource(deps Deps, r *http.Request, sourceID string) (name, content, aiStyle string, found bool, err error) {
-	if strings.HasPrefix(sourceID, "official-") {
-		template, ok := officialtemplates.ByID(sourceID)
-		if !ok {
-			return "", "", "", false, nil
-		}
-		return template.Name, template.Content, template.AiStyle, true, nil
-	}
-	if strings.HasPrefix(sourceID, "user-") {
-		// JS 的 String.replace 只替换第一处；前缀已在 index 0，等价于去掉前缀。
-		id, ok := jsparse.ParseInt(strings.Replace(sourceID, "user-", "", 1))
-		if !ok {
-			return "", "", "", false, nil
-		}
-		row, err := deps.Queries.GetTemplateForTemplateRoutes(r.Context(), id)
-		if errors.Is(err, sql.ErrNoRows) {
-			return "", "", "", false, nil
-		}
-		if err != nil {
-			return "", "", "", false, err
-		}
-		return row.Name, row.Content, row.AiStyle, true, nil
-	}
-	return "", "", "", false, nil
 }
 
 // renderHandler 复刻 GET /api/templates/{id}/render：确定性渲染器已移除，
@@ -352,23 +212,6 @@ func renderHandler() http.HandlerFunc {
 			Code:  "TEMPLATE_RENDER_REMOVED",
 		})
 	}
-}
-
-// getTemplate 按路径参数取模板行；parseInt 失败（NaN）等价于「查不到」。
-func getTemplate(deps Deps, r *http.Request) (db.Template, error) {
-	id, ok := jsparse.ParseInt(chi.URLParam(r, "id"))
-	if !ok {
-		return db.Template{}, sql.ErrNoRows
-	}
-	return deps.Queries.GetTemplateForTemplateRoutes(r.Context(), id)
-}
-
-// optionalPointer 把 optionalString 折成 sqlc 的 *string（Present=false → NULL）。
-func optionalPointer(value optionalString) *string {
-	if !value.Present {
-		return nil
-	}
-	return &value.Value
 }
 
 // respondValidation 复刻 zod 失败的 400 形状（templates 路由不带 details）。

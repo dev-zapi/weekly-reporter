@@ -161,6 +161,14 @@ const changeLabels: Record<string, string> = {
   'events.delete': 'Delete event',
   'tags.rename': 'Rename tag',
   'tags.delete': 'Remove tag',
+  'templates.create': 'Create template',
+  'templates.clone': 'Clone template',
+  'templates.update': 'Edit template',
+  'templates.delete': 'Delete template',
+  'ai_styles.create': 'Create AI style',
+  'ai_styles.update': 'Edit AI style',
+  'ai_styles.delete': 'Delete AI style',
+  'ai_styles.set_default': 'Set default AI style',
 }
 
 function ChangeCard({ value, children }: { value: PendingChange; children?: ReactNode }) {
@@ -195,6 +203,13 @@ function ChangeResult({ value }: { value: PendingChange }) {
   if (!value.result || typeof value.result !== 'object') return null
   if (value.operation === syncOperation) return <SyncReceiptDetails value={value.result as SyncReceipt} />
   const result = value.result as Record<string, unknown>
+  if (value.operation.startsWith('templates.') || value.operation.startsWith('ai_styles.')) {
+    const isTemplate = value.operation.startsWith('templates.')
+    const resource = isTemplate ? 'Template' : 'AI style'
+    const material = (isTemplate ? result.template : result.style) as { id?: number } | undefined
+    if (typeof material?.id === 'number') return <p>{resource} #{material.id}</p>
+    if (result.deleted === true && typeof result.id === 'number') return <p>{resource} #{result.id} deleted</p>
+  }
   if (value.operation === 'events.create' && typeof result.id === 'number') {
     return <p>Recorded event #{result.id}</p>
   }

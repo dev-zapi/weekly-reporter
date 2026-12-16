@@ -40,6 +40,18 @@ func (s *Service) readTool(ctx context.Context, prepared PreparedTurn, operation
 	case "collect_sources.list", "collect_sources.get":
 		source = "Collection sources"
 		result, err = s.readCollectSources(ctx, operation, raw)
+	case "templates.list":
+		source = "Weekly report templates"
+		result, err = readTemplateTool(ctx, s.queries, "list", raw)
+	case "templates.get":
+		source = "Weekly report templates"
+		result, err = readTemplateTool(ctx, s.queries, "get", raw)
+	case "ai_styles.list":
+		source = "AI writing styles"
+		result, err = readStyleTool(ctx, s.queries, "list", raw)
+	case "ai_styles.get":
+		source = "AI writing styles"
+		result, err = readStyleTool(ctx, s.queries, "get", raw)
 	case "pending_changes.list":
 		source = "Agent session"
 		untrusted = false
