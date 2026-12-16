@@ -207,11 +207,13 @@ func TestResponsesStepReplaysOutputItems(t *testing.T) {
 		{"response.output_item.done", `{"type":"response.output_item.done","sequence_number":3,"output_index":0,"item":` + functionCallItem + `}`},
 		responsesCompleted("resp_1", "["+functionCallItem+"]"),
 	})
+	secondCall := strings.NewReplacer("fc_1", "fc_2", "call_1", "call_2").Replace(functionCallItem)
 	second := sseLines([][2]string{
 		responsesCreated("resp_2"),
-		responsesCompleted("resp_2", ""),
+		responsesCompleted("resp_2", "["+secondCall+"]"),
 	})
-	fixture := newStepFixtureServer(t, first, second)
+	third := sseLines([][2]string{responsesCreated("resp_3"), responsesCompleted("resp_3", "")})
+	fixture := newStepFixtureServer(t, first, second, third)
 
 	provider := aiclient.NewStepProvider(aiclient.Config{
 		Protocol: aiclient.ProtocolOpenAI,
@@ -260,6 +262,18 @@ func TestResponsesStepReplaysOutputItems(t *testing.T) {
 	}
 	if input[3]["type"] != "function_call_output" || input[3]["call_id"] != "call_1" {
 		t.Fatalf("function output = %#v", input[3])
+	}
+	if _, err := provider.RunStep(context.Background(), aiclient.StepRequest{
+		System:          "SYS",
+		MaxOutputTokens: 16_000,
+		FunctionOutputs: []aiclient.FunctionOutputItem{{CallID: "call_2", Name: "query_report_list", Output: `{"page":2}`}},
+	}, func(aiclient.Event) error { return nil }); err != nil {
+		t.Fatalf("third RunStep: %v", err)
+	}
+	input = sliceOfMaps(t, fixture.bodies[2]["input"])
+	if len(input) != 6 || input[2]["call_id"] != "call_1" || input[3]["output"] != `{"ok":true}` ||
+		input[4]["call_id"] != "call_2" || input[5]["output"] != `{"page":2}` {
+		t.Fatalf("third step must replay both call/result pairs in order: %#v", input)
 	}
 }
 

@@ -16,6 +16,7 @@ export type ScriptedStep =
     reasoning?: string
     text?: string
     toolCalls?: ScriptedToolCall[]
+    requiredToolOutput?: string[]
   }
   | {
     kind: 'truncated'
@@ -88,6 +89,14 @@ function scriptedStep(input: OpenAIRequest): ScriptedStep | null {
   const stepIndex = userTurns - 1 + completedToolSteps
   const step = scenario.steps[stepIndex]
   if (!step) throw new Error(`Scripted AI scenario exhausted at step ${stepIndex + 1}`)
+  if (step.kind === 'stream' && step.requiredToolOutput) {
+    const results = relevant.filter((message) => message.role === 'tool').map(messageText)
+    for (const expected of step.requiredToolOutput) {
+      if (!results.some((result) => result.includes(expected))) {
+        throw new Error(`Scripted AI did not receive expected tool output at step ${stepIndex + 1}: ${expected}`)
+      }
+    }
+  }
   return step
 }
 

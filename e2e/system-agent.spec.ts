@@ -49,13 +49,23 @@ test('opens the system Agent, pages through real timeline reads, and continues a
     await page.getByRole('textbox', { name: 'Message' }).fill(scriptedInstruction('Show yesterday’s timeline, one event per page.', {
       steps: [
         { kind: 'stream', text: 'I’ll read yesterday’s timeline.', toolCalls: [list({ relativeRange: 'yesterday', limit: 1 })] },
-        { kind: 'stream', toolCalls: [list({ relativeRange: 'yesterday', limit: 1, cursor: { id: eventIds[0], eventTime: Date.parse(firstTime) } })] },
-        { kind: 'stream', text: 'I found two timeline events.' },
-        { kind: 'stream', toolCalls: [list({ relativeRange: 'this_week' })] },
-        { kind: 'stream', text: 'I checked this work week.' },
+        {
+          kind: 'stream',
+          requiredToolOutput: ['Yesterday’s newest timeline evidence'],
+          toolCalls: [list({ relativeRange: 'yesterday', limit: 1, cursor: { id: eventIds[0], eventTime: Date.parse(firstTime) } })],
+        },
+        { kind: 'stream', text: 'I found two timeline events.', requiredToolOutput: ['Yesterday’s earlier timeline evidence'] },
+        {
+          kind: 'stream',
+          requiredToolOutput: ['Yesterday’s newest timeline evidence', 'Yesterday’s earlier timeline evidence'],
+          toolCalls: [list({ relativeRange: 'this_week' })],
+        },
+        { kind: 'stream', text: 'I checked this work week.', requiredToolOutput: ['Saturday evidence for the next work week'] },
       ],
     }))
+    const stream = page.waitForResponse((response) => response.url().includes('/api/agent/sessions/') && response.request().method() === 'POST')
     await page.getByRole('button', { name: 'Send', exact: true }).click()
+    expect((await stream).headers()['content-type']).toContain('application/x-ndjson')
     await expect(page.getByText('I found two timeline events.')).toBeVisible()
 
     const receipts = page.getByRole('complementary', { name: 'Read receipts' })
