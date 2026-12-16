@@ -20,13 +20,17 @@ const dateLayout = "2006-01-02"
 
 var eventTool = aiclient.Tool{
 	Name: "events",
-	Description: "Read recorded timeline events. Use list to get a page for a day or date range. " +
-		"Use relativeRange for relative calendar requests, and pass the returned nextCursor with the same filters to continue.",
+	Description: "Get a page of recorded timeline events for a date range, or create a manual event explicitly requested by the user. " +
+		"Use relativeRange for relative calendar queries. " +
+		"Pass the returned nextCursor with the same filters to continue paging.",
 	Parameters: json.RawMessage(`{
 	  "type":"object","additionalProperties":false,"required":["operation","params"],
 	  "properties":{
-	    "operation":{"type":"string","enum":["list"]},
+	    "operation":{"type":"string","enum":["list","create"]},
+	    "reason":{"type":"string","description":"Required for create. State why the current user message authorizes this write. Omit for list."},
 	    "params":{"type":"object","additionalProperties":false,"properties":{
+	      "content":{"type":"string","description":"Required for create. The manual event text specified by the user. Preserve #tags, @event and %plan item references exactly."},
+	      "eventTime":{"type":"string","description":"Optional work time for create only. RFC3339 with offset. Omit to record it at the current time."},
 	      "relativeRange":{"type":"string","enum":["today","yesterday","this_week","last_week","next_week"],
 	        "description":"The server resolves the range in the browser timezone. Do not combine with explicit dates."},
 	      "date":{"type":"string","description":"Single calendar day as an RFC3339 instant with offset, e.g. 2026-11-03T00:00:00+08:00."},
@@ -84,21 +88,15 @@ type ReadReceipt struct {
 	HasMore    bool            `json:"hasMore"`
 }
 
-func (s *Service) readTimeline(ctx context.Context, call aiclient.StepToolCall, requestTime time.Time) (*ReadReceipt, error) {
-	if call.Name != eventTool.Name {
-		return nil, fmt.Errorf("unknown tool %q", call.Name)
+func (s *Service) readTimeline(ctx context.Context, raw json.RawMessage, requestTime time.Time) (*ReadReceipt, error) {
+	var params *timelineParams
+	if err := decodeObject(string(raw), &params); err != nil {
+		return nil, fmt.Errorf("invalid events.list parameters: %w", err)
 	}
-	var input struct {
-		Operation string          `json:"operation"`
-		Params    *timelineParams `json:"params"`
+	if params == nil {
+		return nil, errors.New("events.list requires a params object")
 	}
-	if err := decodeObject(call.Input, &input); err != nil {
-		return nil, fmt.Errorf("invalid events arguments: %w", err)
-	}
-	if input.Operation != "list" || input.Params == nil {
-		return nil, errors.New("events requires operation list and a params object")
-	}
-	query, err := resolveTimelineQuery(*input.Params, requestTime)
+	query, err := resolveTimelineQuery(*params, requestTime)
 	if err != nil {
 		return nil, err
 	}

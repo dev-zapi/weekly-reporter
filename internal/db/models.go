@@ -36,6 +36,19 @@ type AgentTurn struct {
 	ModelParametersJson    *string `json:"model_parameters_json"`
 }
 
+type AgentWriteReceipt struct {
+	ID         int64  `json:"id"`
+	TurnID     int64  `json:"turn_id"`
+	Operation  string `json:"operation"`
+	RequestKey string `json:"request_key"`
+	ResourceID int64  `json:"resource_id"`
+	ResultJson string `json:"result_json"`
+	Reason     string `json:"reason"`
+	CreatedAt  int64  `json:"created_at"`
+	Modified   bool   `json:"modified"`
+	UndoneAt   *int64 `json:"undone_at"`
+}
+
 type AiConfig struct {
 	ID                int64            `json:"id"`
 	Protocol          string           `json:"protocol"`

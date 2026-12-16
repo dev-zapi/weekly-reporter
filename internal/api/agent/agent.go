@@ -12,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	systemagent "github.com/dev-zapi/weekly-reporter/internal/agent"
+	"github.com/dev-zapi/weekly-reporter/internal/api/events"
 	"github.com/dev-zapi/weekly-reporter/internal/api/respond"
 	"github.com/dev-zapi/weekly-reporter/internal/auth"
 	"github.com/dev-zapi/weekly-reporter/internal/db"
@@ -30,6 +31,7 @@ func Mount(r chi.Router, queries *db.Queries, provider engine.ProviderFactory) {
 		r.Post("/agent/sessions/{sessionID}/turns", h.submit)
 		r.Get("/agent/sessions/{sessionID}/turns/{turnID}", h.turn)
 		r.Post("/agent/sessions/{sessionID}/turns/{turnID}/stop", h.stop)
+		r.Post("/agent/sessions/{sessionID}/write-receipts/{receiptID}/undo", h.undoWriteReceipt)
 	})
 }
 
@@ -172,6 +174,26 @@ func (h handlers) stop(w http.ResponseWriter, r *http.Request) {
 	}
 	turn, err := h.service.Stop(r.Context(), sessionID, turnID)
 	writeJSON(w, http.StatusOK, turn, err)
+}
+
+func (h handlers) undoWriteReceipt(w http.ResponseWriter, r *http.Request) {
+	sessionID, ok := pathID(w, r, "sessionID")
+	if !ok {
+		return
+	}
+	receiptID, ok := pathID(w, r, "receiptID")
+	if !ok {
+		return
+	}
+	receipt, err := h.service.UndoWriteReceipt(r.Context(), sessionID, receiptID)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		respond.Error(w, http.StatusNotFound, "Agent write receipt not found.", "AGENT_NOT_FOUND")
+	case errors.Is(err, systemagent.ErrUndoConflict), errors.Is(err, events.ErrEventReferenced):
+		respond.Error(w, http.StatusConflict, err.Error(), "AGENT_UNDO_CONFLICT")
+	default:
+		writeJSON(w, http.StatusOK, receipt, err)
+	}
 }
 
 func pathID(w http.ResponseWriter, r *http.Request, parameter string) (int64, bool) {

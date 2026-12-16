@@ -38,7 +38,9 @@ func (q *Queries) InImmediateTx(ctx context.Context, fn func(*Queries) error) er
 		}
 	}()
 
-	if err := fn(New(conn)); err != nil {
+	// Expose the transaction’s query methods without sql.Conn.BeginTx.
+	// Shared domain operations can use InTx inside this transaction.
+	if err := fn(New(struct{ DBTX }{conn})); err != nil {
 		return err
 	}
 	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {

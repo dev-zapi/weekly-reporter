@@ -46,9 +46,9 @@ func Mount(r chi.Router, deps Deps) {
 	r.Delete("/events/{id}", deleteHandler(deps))
 }
 
-// eventJSON 是 raw_events 行的响应形状：键名与 drizzle 的属性名一致（camelCase），
+// Event 是 raw_events 行的响应形状：键名与 drizzle 的属性名一致（camelCase），
 // 时间列是 Date 经 JSON.stringify 得到的 ISO 字符串，is_important 是 boolean。
-type eventJSON struct {
+type Event struct {
 	ID          int64           `json:"id"`
 	EventTime   string          `json:"eventTime"`
 	Source      string          `json:"source"`
@@ -172,7 +172,7 @@ func createHandler(deps Deps) http.HandlerFunc {
 		body, _ := objectBody(rawBody)
 
 		content, _ := body["content"].(string)
-		if content == "" || jsstr.Trim(content) == "" {
+		if err := ValidateManualContent(content); err != nil {
 			respond.Error(w, http.StatusBadRequest, "Content is required", "INVALID_CONTENT")
 			return
 		}
@@ -194,51 +194,13 @@ func createHandler(deps Deps) http.HandlerFunc {
 			}
 		}
 
-		nowSec := floorDivSec(nowMillis)
-		var created db.InsertManualRawEventRow
-		err = deps.Queries.InTx(r.Context(), func(tx *db.Queries) error {
-			row, err := tx.InsertManualRawEvent(r.Context(), db.InsertManualRawEventParams{
-				EventTime: floorDivSec(eventTimeMillis),
-				Content:   content,
-				CreatedAt: nowSec,
-				UpdatedAt: nowSec,
-			})
-			if err != nil {
-				return err
-			}
-			created = row
-
-			if err := syncEventTags(r.Context(), tx, row.ID, parseTags(content)); err != nil {
-				return err
-			}
-			if err := syncEventReferences(r.Context(), tx, row.ID, ParseReferences(content)); err != nil {
-				return err
-			}
-			return syncEventPlanReferences(r.Context(), tx, row.ID, ParsePlanReferences(content))
-		})
+		created, err := CreateManualEvent(r.Context(), deps.Queries, content, time.UnixMilli(eventTimeMillis), time.UnixMilli(nowMillis))
 		if err != nil {
 			log.Printf("Error creating event: %v", err)
 			respond.Error(w, http.StatusInternalServerError, "Failed to create event", "CREATE_ERROR")
 			return
 		}
-
-		metadata, err := metadataFromColumn(created.Metadata)
-		if err != nil {
-			log.Printf("Error creating event: %v", err)
-			respond.Error(w, http.StatusInternalServerError, "Failed to create event", "CREATE_ERROR")
-			return
-		}
-		respond.JSON(w, http.StatusCreated, eventJSON{
-			ID:          created.ID,
-			EventTime:   isoFromUnix(created.EventTime),
-			Source:      created.Source,
-			Content:     created.Content,
-			Metadata:    metadata,
-			Category:    created.Category,
-			IsImportant: boolFromColumn(created.IsImportant),
-			CreatedAt:   isoFromUnix(created.CreatedAt),
-			UpdatedAt:   isoFromUnix(created.UpdatedAt),
-		})
+		respond.JSON(w, http.StatusCreated, created)
 	}
 }
 
@@ -360,7 +322,7 @@ func updateHandler(deps Deps) http.HandlerFunc {
 			respond.Error(w, http.StatusInternalServerError, "Failed to update event", "UPDATE_ERROR")
 			return
 		}
-		respond.JSON(w, http.StatusOK, eventJSON{
+		respond.JSON(w, http.StatusOK, Event{
 			ID:          updated.ID,
 			EventTime:   isoFromUnix(updated.EventTime),
 			Source:      updated.Source,
@@ -384,44 +346,15 @@ func deleteHandler(deps Deps) http.HandlerFunc {
 			return
 		}
 
-		existing, err := deps.Queries.GetRawEvent(r.Context(), id)
-		if errors.Is(err, sql.ErrNoRows) {
+		err := DeleteManualEvent(r.Context(), deps.Queries, id, false)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
 			respond.JSON(w, http.StatusNotFound, respond.ErrorBody{Error: "Event not found"})
 			return
-		}
-		if err != nil {
-			log.Printf("Error deleting event: %v", err)
-			respond.Error(w, http.StatusInternalServerError, "Failed to delete event", "DELETE_ERROR")
-			return
-		}
-		if existing.Source != "manual" {
+		case errors.Is(err, ErrNotManual):
 			respond.JSON(w, http.StatusForbidden, respond.ErrorBody{Error: "Cannot delete non-manual event"})
 			return
-		}
-
-		err = deps.Queries.InTx(r.Context(), func(tx *db.Queries) error {
-			if err := tx.DeleteEventTagsByEventID(r.Context(), id); err != nil {
-				return err
-			}
-			if err := tx.DeleteEventReferencesForEvent(r.Context(), id); err != nil {
-				return err
-			}
-			if err := tx.DeleteEventPlanReferencesByEventID(r.Context(), id); err != nil {
-				return err
-			}
-			// 评论文本保留，只清指向本事件的引用索引行（悬挂引用是设计）。
-			if err := tx.DeleteCommentReferencesForEvent(r.Context(), id); err != nil {
-				return err
-			}
-			if err := tx.DeleteAnnotationReferencesForEvent(r.Context(), id); err != nil {
-				return err
-			}
-			if err := tx.DeleteAnnotationReplyReferencesForEvent(r.Context(), id); err != nil {
-				return err
-			}
-			return tx.DeleteRawEvent(r.Context(), id)
-		})
-		if err != nil {
+		case err != nil:
 			log.Printf("Error deleting event: %v", err)
 			respond.Error(w, http.StatusInternalServerError, "Failed to delete event", "DELETE_ERROR")
 			return

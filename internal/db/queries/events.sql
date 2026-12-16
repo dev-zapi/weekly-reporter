@@ -108,3 +108,14 @@ DELETE FROM report_annotation_references WHERE referenced_event_id = ?;
 
 -- name: DeleteAnnotationReplyReferencesForEvent :exec
 DELETE FROM report_annotation_reply_references WHERE referenced_event_id = ?;
+
+-- name: HasEventUndoReferrers :one
+SELECT CAST((
+  EXISTS(SELECT 1 FROM event_references AS ref
+         JOIN raw_events AS citing ON citing.id = ref.event_id
+         WHERE ref.referenced_event_id = sqlc.arg(id) AND citing.id <> sqlc.arg(id))
+  OR EXISTS(SELECT 1 FROM comment_references WHERE referenced_event_id = sqlc.arg(id))
+  OR EXISTS(SELECT 1 FROM report_annotation_references WHERE referenced_event_id = sqlc.arg(id))
+  OR EXISTS(SELECT 1 FROM report_annotation_reply_references WHERE referenced_event_id = sqlc.arg(id))
+  OR EXISTS(SELECT 1 FROM report_event_snapshots WHERE raw_event_id = sqlc.arg(id))
+) AS INTEGER);

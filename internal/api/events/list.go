@@ -201,9 +201,9 @@ func List(ctx context.Context, queries *db.Queries, query ListQuery) (ListPage, 
 	return eventPage(events, limit, limitOK), nil
 }
 
-// ListEvent 在 eventJSON 之上多带 commentReferrerCount（评论引用数）。
+// ListEvent 在 Event 之上多带 commentReferrerCount（评论引用数）。
 type ListEvent struct {
-	eventJSON
+	Event
 	CommentReferrerCount    int64 `json:"commentReferrerCount"`
 	AnnotationReferrerCount int64 `json:"annotationReferrerCount,omitempty"`
 	// unixEventTime 是 nextCursor 用的秒级原始值（响应里 eventTime 是 ISO 字符串）。
@@ -242,7 +242,7 @@ func (e ListEvent) MarshalJSON() ([]byte, error) {
 
 func toListEventJSON(row db.ListEventsRow, aliases map[int64]json.RawMessage) (ListEvent, error) {
 	event := ListEvent{
-		eventJSON: eventJSON{
+		Event: Event{
 			ID:          row.ID,
 			EventTime:   isoFromUnix(row.EventTime),
 			Source:      row.Source,

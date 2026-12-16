@@ -29,6 +29,20 @@ CREATE TABLE agent_turns (
     UNIQUE (session_id, client_submission_id)
 );
 
+CREATE TABLE agent_write_receipts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    turn_id INTEGER NOT NULL REFERENCES agent_turns(id) ON DELETE CASCADE,
+    operation TEXT NOT NULL,
+    request_key TEXT NOT NULL,
+    resource_id INTEGER NOT NULL,
+    result_json TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    modified BOOLEAN NOT NULL DEFAULT FALSE,
+    undone_at INTEGER,
+    UNIQUE (turn_id, operation, request_key)
+);
+
 CREATE TABLE "ai_config" (
 	"id" integer PRIMARY KEY AUTOINCREMENT NOT NULL,
 	"protocol" text DEFAULT 'openai-compatible' NOT NULL,
@@ -382,7 +396,25 @@ CREATE TABLE "templates" (
 	"updated_at" integer NOT NULL
 );
 
+CREATE TRIGGER agent_event_write_receipt_modified
+AFTER UPDATE ON raw_events
+WHEN OLD.content IS NOT NEW.content
+  OR OLD.event_time IS NOT NEW.event_time
+  OR OLD.is_important IS NOT NEW.is_important
+  OR OLD.source IS NOT NEW.source
+  OR OLD.metadata IS NOT NEW.metadata
+  OR OLD.category IS NOT NEW.category
+  OR OLD.updated_at IS NOT NEW.updated_at
+  OR OLD.created_at IS NOT NEW.created_at
+BEGIN
+    UPDATE agent_write_receipts
+    SET modified = TRUE
+    WHERE operation = 'events.create' AND resource_id = OLD.id AND NOT modified;
+END;
+
 CREATE UNIQUE INDEX agent_turns_active_session ON agent_turns(session_id) WHERE status = 'running';
+
+CREATE INDEX agent_write_receipts_resource ON agent_write_receipts(operation, resource_id);
 
 CREATE UNIQUE INDEX "ai_styles_key_unique" ON "ai_styles" ("key");
 
@@ -439,6 +471,8 @@ CREATE INDEX report_annotation_entries_thread_idx ON report_annotation_entries (
 CREATE INDEX report_annotation_references_event_idx ON report_annotation_references (referenced_event_id);
 
 CREATE INDEX report_annotation_reply_references_event_idx ON report_annotation_reply_references (referenced_event_id);
+
+CREATE INDEX report_event_snapshots_raw_event ON report_event_snapshots(raw_event_id);
 
 CREATE UNIQUE INDEX "report_variants_report_variant_unique" ON "report_variants" ("report_id","variant");
 

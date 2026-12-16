@@ -259,3 +259,18 @@
   flex-basis: 100%;
   margin: 0;
 }
+
+.writeReceipts {
+  margin-top: 1.25rem;
+}
+
+.writeReceipt {
+  display: grid;
+  justify-items: start;
+  gap: .5rem;
+}
+
+.writeReceipt h3 {
+  font-size: .8125rem;
+  font-weight: 600;
+}

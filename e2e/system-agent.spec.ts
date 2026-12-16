@@ -203,3 +203,45 @@ test('uses verified model settings and records automatic reasoning after a model
   await expect(page.getByText('Reasoning Automatic', { exact: true })).toBeVisible()
   await expect(page.getByText('Temperature 0', { exact: true })).toBeVisible()
 })
+
+test('records a manual event and undoes it from a recovered write receipt', async ({ page, request }) => {
+  const config = await request.put('/api/settings/ai', {
+    data: { protocol: 'openai-compatible', apiUrl: SCRIPTED_AI_URL, apiKey: 'e2e-scripted', model: 'e2e-scripted' },
+  })
+  expect(config.ok()).toBeTruthy()
+
+  await page.goto('/agent')
+  await page.getByRole('button', { name: 'New session' }).click()
+  const content = 'Verified the release rollback #release'
+  await page.getByRole('textbox', { name: 'Message' }).fill(scriptedInstruction(`Record this manual event now. ${content}`, {
+    steps: [
+      {
+        kind: 'stream',
+        toolCalls: [{
+          name: 'events',
+          arguments: { operation: 'create', params: { content }, reason: 'The user asked to record the release rollback.' },
+        }],
+      },
+      { kind: 'stream', requiredToolOutput: ['events.create', content], text: 'The event is on the timeline.' },
+    ],
+  }))
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  const receipts = page.getByRole('region', { name: 'Write receipts' })
+  await expect(receipts.getByText(content, { exact: true })).toBeVisible()
+  await expect(page.getByText('The event is on the timeline.')).toBeVisible()
+
+  await page.reload()
+  await expect(receipts.getByText(content, { exact: true })).toBeVisible()
+  const eventLabel = await receipts.getByText(/Manual event #\d+/).textContent()
+  const eventID = eventLabel?.match(/#(\d+)/)?.[1]
+  expect(eventID).toBeTruthy()
+  expect((await request.get(`/api/events/${eventID}`)).ok()).toBeTruthy()
+
+  await receipts.getByRole('button', { name: 'Undo', exact: true }).click()
+  await expect(receipts.getByText('Undone', { exact: true })).toBeVisible()
+  expect((await request.get(`/api/events/${eventID}`)).status()).toBe(404)
+
+  await page.reload()
+  await expect(receipts.getByText('Undone', { exact: true })).toBeVisible()
+  await expect(receipts.getByRole('button', { name: 'Undo', exact: true })).toHaveCount(0)
+})

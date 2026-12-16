@@ -9,10 +9,11 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
+import { formatSystemDateTime } from '@/lib/time-format'
 import { loadModelPreferences, modelPreferencesChanged, reasoningEffortLabels, type ModelPreferences, type ReasoningEffort } from '@/lib/model-parameters'
 import {
   readTurnStream, sessionJSON, SessionRequestError, sessionResponse,
-  type History, type ReadReceipt, type Session, type SessionEdit, type SessionPage, type StreamEvent, type Submission, type Turn, type TurnModelParameters,
+  type History, type ReadReceipt, type Session, type SessionEdit, type SessionPage, type StreamEvent, type Submission, type Turn, type TurnModelParameters, type WriteReceipt,
 } from './api'
 import styles from './workspace.module.css'
 
@@ -144,6 +145,7 @@ type LiveTurn = {
   message: string
   texts: string[]
   receipts: ReadReceipt[]
+  writeReceipts: WriteReceipt[]
   activity: string
 }
 
@@ -291,7 +293,7 @@ function Conversation({ path, onSession, onDelete }: {
     const request = new AbortController()
     controller.current = request
     setError('')
-    setLive({ message, texts: [], receipts: [], activity: 'Connecting' })
+    setLive({ message, texts: [], receipts: [], writeReceipts: [], activity: 'Connecting' })
 
     let accepted = false
     const acknowledge = () => {
@@ -388,6 +390,16 @@ function Conversation({ path, onSession, onDelete }: {
     }
   }
 
+  function receiveWriteReceipt(value: WriteReceipt) {
+    setHistory((current) => current && ({
+      ...current,
+      turns: current.turns.map((turn) => turn.id === value.turnId ? {
+        ...turn,
+        writeReceipts: turn.writeReceipts?.map((receipt) => receipt.id === value.id ? value : receipt),
+      } : turn),
+    }))
+  }
+
   const savedTurns = history?.turns.filter((turn) => turn.id !== live?.id) ?? []
   const receipts = savedTurns.flatMap((turn) =>
     turn.steps.flatMap((step) => (step.tools ?? []).flatMap((tool) => tool.receipt ? [tool.receipt] : []))
@@ -396,6 +408,7 @@ function Conversation({ path, onSession, onDelete }: {
   if (live) {
     for (const [index, receipt] of live.receipts.entries()) receipts.push({ key: `${live.id}-${index}`, receipt })
   }
+  const writeReceipts = [...savedTurns.flatMap((turn) => turn.writeReceipts ?? []), ...(live?.writeReceipts ?? [])]
 
   return (
     <WorkbenchLayout className={styles.layout}>
@@ -504,6 +517,14 @@ function Conversation({ path, onSession, onDelete }: {
         <h2>Read receipts</h2>
         {receipts.length === 0 && <p className={styles.status}>Timeline reads will appear here.</p>}
         {receipts.map(({ key, receipt }) => <Receipt key={key} value={receipt} />)}
+        {writeReceipts.length > 0 && (
+          <section className={styles.writeReceipts} aria-label="Write receipts">
+            <h2>Write receipts</h2>
+            {writeReceipts.map((receipt) => (
+              <WriteReceiptCard key={receipt.id} value={receipt} path={path} disabled={running} onReceipt={receiveWriteReceipt} />
+            ))}
+          </section>
+        )}
       </WorkbenchLayout.Rail>
     </WorkbenchLayout>
   )
@@ -521,9 +542,14 @@ function updateLiveTurn(turn: LiveTurn, event: StreamEvent): LiveTurn {
     }
     case 'tool-input-delta':
     case 'tool-call':
-      return { ...turn, activity: 'Reading the timeline' }
-    case 'tool-result':
+      return { ...turn, activity: 'Using a tool' }
+    case 'tool-result': {
+      const write = event.writeReceipt
+      if (write && !turn.writeReceipts.some((receipt) => receipt.id === write.id)) {
+        return { ...turn, writeReceipts: [...turn.writeReceipts, write] }
+      }
       return event.receipt ? { ...turn, receipts: [...turn.receipts, event.receipt] } : turn
+    }
     case 'finish':
     case 'error':
       return { ...turn, activity: 'Saving the turn' }
@@ -583,6 +609,48 @@ function Receipt({ value }: { value: ReadReceipt }) {
       ))}</ul>}
       {hasMore && <p className={styles.status}>More events match this query.</p>}
     </details>
+  )
+}
+
+function WriteReceiptCard({ value, path, disabled, onReceipt }: {
+  value: WriteReceipt
+  path: string
+  disabled: boolean
+  onReceipt: (value: WriteReceipt) => void
+}) {
+  const [undoing, setUndoing] = useState(false)
+  const [error, setError] = useState('')
+  const { content, eventTime } = value.result
+
+  async function undo() {
+    setUndoing(true)
+    setError('')
+    try {
+      onReceipt(await sessionJSON<WriteReceipt>(`${path}/write-receipts/${value.id}/undo`, { method: 'POST' }))
+    } catch (cause) {
+      const turn = await sessionJSON<Turn>(`${path}/turns/${value.turnId}`).catch(() => undefined)
+      const receipt = turn?.writeReceipts?.find((item) => item.id === value.id)
+      if (receipt) onReceipt(receipt)
+      if (!receipt?.undoneAt) setError(errorMessage(cause))
+    } finally {
+      setUndoing(false)
+    }
+  }
+
+  return (
+    <article className={`${styles.receipt} ${styles.writeReceipt}`}>
+      <div>
+        <h3>Manual event #{value.resourceId}</h3>
+        <time className={styles.evidence} dateTime={eventTime}>{formatSystemDateTime(eventTime)}</time>
+      </div>
+      <p>{content}</p>
+      {value.undoneAt ? <p role="status" className={styles.status}>Undone</p>
+        : value.modified ? <p className={styles.status}>Edited after recording</p>
+        : <Button size="sm" variant="outline" disabled={disabled || undoing} onClick={() => void undo()}>
+          {undoing ? 'Undoing…' : 'Undo'}
+        </Button>}
+      {error && <p role="alert" className={styles.error}>{error}</p>}
+    </article>
   )
 }
 
