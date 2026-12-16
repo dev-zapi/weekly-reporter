@@ -38,6 +38,7 @@ const APPROVED_SURFACE = {
   templates: ['list', 'show', 'create', 'clone', 'update', 'delete'],
   styles: ['list', 'show'],
   reports: ['list', 'show', 'preview', 'create', 'regenerate-source', 'save-final', 'delete'],
+  annotations: ['list', 'show', 'add', 'reply', 'resolve', 'reopen', 're-anchor', 'delete-reply', 'delete', 'preview-impact'],
 }
 
 const stubs = []

@@ -11,6 +11,7 @@
 //   { name, summary, usage, flags: [{ name, kind, summary }], run?, ticket? }
 // `kind` is `value` | `boolean` | `multi` (see lib/args.mjs).
 
+import * as annotations from './modules/annotations.mjs'
 import * as events from './modules/events.mjs'
 import * as init from './modules/init.mjs'
 import * as plans from './modules/plans.mjs'
@@ -19,6 +20,14 @@ import * as sources from './modules/sources.mjs'
 import * as styles from './modules/styles.mjs'
 import * as tags from './modules/tags.mjs'
 import * as templates from './modules/templates.mjs'
+
+const annotationVariant = flag('--variant', 'value', 'required audience: leadership | personal')
+const expectedAnnotationRevision = flag('--expected-revision', 'value', 'annotation revision from the reviewed JSON or deletion preview')
+const annotationBody = flag('--body', 'value', 'annotation or reply Markdown')
+const annotationAnchor = flag('--anchor', 'value', 'anchor target JSON (exact quote or blockIndex and blockId)')
+const confirmAnnotationDelete = flag('--confirm', 'boolean', 'delete using the revision shown in PLAN')
+const sourceRevision = flag('--source-revision', 'value', 'source revision the candidate was built from')
+const expectedFinalRevision = flag('--expected-final-revision', 'value', 'final revision read at review (0 when no final exists)')
 
 export const MODULES = [
   {
@@ -239,17 +248,59 @@ export const MODULES = [
         flag('--end', 'value', 'period end (YYYY-MM-DD)'),
       ], 127, reports.create),
       command('regenerate-source', 'reports', 'Rebuild both source drafts, bump the revision and mark adopted finals stale', 'wrp reports regenerate-source <id>', [], 127, reports.regenerateSource),
-      command('save-final', 'reports', 'Save a final for one variant (409 when the draft moved)', 'wrp reports save-final <id> --variant <v> (--content|--file) [flags]', [
+      command('save-final', 'reports', 'Save a final for one variant (409 when a supplied revision changed)', 'wrp reports save-final <id> --variant <v> (--content|--file) [flags]', [
         flag('--variant', 'value', 'report variant'),
         flag('--content', 'value', 'final content (prefer --file)'),
         flag('--file', 'value', 'read the final from a file'),
-        flag('--source-revision', 'value', 'source revision the final was built from'),
+        sourceRevision, expectedFinalRevision,
         flag('--template-id', 'value', 'template provenance'),
         flag('--ai-style-key', 'value', 'AI style provenance'),
       ], 127, reports.saveFinal),
       command('delete', 'reports', 'Delete a report (preview first)', 'wrp reports delete <id> [--confirm]', [
         flag('--confirm', 'boolean', 'execute the previewed deletion'),
       ], 127, reports.remove),
+    ],
+  },
+  {
+    name: 'annotations',
+    summary: 'Weekly report annotations (周报批注) scoped to one audience',
+    commands: [
+      command('list', 'annotations', 'List annotations', 'wrp annotations list <report-id> --variant <audience> [--status <status>]', [
+        annotationVariant,
+        flag('--status', 'value', 'open (default) | resolved'),
+      ], null, annotations.list),
+      command('show', 'annotations', 'Show an annotation and its thread', 'wrp annotations show <report-id> <A-number> --variant <audience>', [
+        annotationVariant,
+      ], null, annotations.show),
+      command('add', 'annotations', 'Add an anchored annotation', 'wrp annotations add <report-id> --variant <audience> --body <text> --anchor <json>', [
+        annotationVariant, annotationBody, annotationAnchor,
+      ], null, annotations.add),
+      command('reply', 'annotations', 'Append a reply', 'wrp annotations reply <report-id> <A-number> --variant <audience> --body <text>', [
+        annotationVariant, annotationBody,
+      ], null, annotations.reply),
+      command('resolve', 'annotations', 'Resolve an open annotation', 'wrp annotations resolve <report-id> <A-number> --variant <audience> --expected-revision <n>', [
+        annotationVariant, expectedAnnotationRevision,
+      ], null, annotations.resolve),
+      command('reopen', 'annotations', 'Reopen a resolved annotation', 'wrp annotations reopen <report-id> <A-number> --variant <audience> --expected-revision <n>', [
+        annotationVariant, expectedAnnotationRevision,
+      ], null, annotations.reopen),
+      command('re-anchor', 'annotations', 'Change the anchor and optionally resolve or reply', 'wrp annotations re-anchor <report-id> <A-number> --variant <audience> --expected-revision <n> --anchor <json> [--resolve] [--reply <text>]', [
+        annotationVariant, expectedAnnotationRevision, annotationAnchor,
+        flag('--resolve', 'boolean', 'also resolve the annotation'),
+        flag('--reply', 'value', 'also append this reply'),
+      ], null, annotations.reanchor),
+      command('delete-reply', 'annotations', 'Delete an ordinary reply (preview first)', 'wrp annotations delete-reply <report-id> <A-number> <reply-id> --variant <audience> [--confirm --expected-revision <n>]', [
+        annotationVariant, confirmAnnotationDelete, expectedAnnotationRevision,
+      ], null, annotations.deleteReply),
+      command('delete', 'annotations', 'Delete an annotation and all thread entries (preview first)', 'wrp annotations delete <report-id> <A-number> --variant <audience> [--confirm --expected-revision <n>]', [
+        annotationVariant, confirmAnnotationDelete, expectedAnnotationRevision,
+      ], null, annotations.remove),
+      command('preview-impact', 'annotations', 'Preview how a candidate final affects annotations (read-only)', 'wrp annotations preview-impact <report-id> --variant <audience> (--content <text> | --file <path>) [--source-revision <n>] [--expected-final-revision <n>]', [
+        annotationVariant,
+        flag('--content', 'value', 'candidate final content'),
+        flag('--file', 'value', 'read the candidate final from a file'),
+        sourceRevision, expectedFinalRevision,
+      ], null, annotations.previewImpact),
     ],
   },
 ]
@@ -309,6 +360,16 @@ const MAX_POSITIONALS = {
   'reports regenerate-source': 1,
   'reports save-final': 1,
   'reports delete': 1,
+  'annotations list': 1,
+  'annotations show': 2,
+  'annotations add': 1,
+  'annotations reply': 2,
+  'annotations resolve': 2,
+  'annotations reopen': 2,
+  'annotations re-anchor': 2,
+  'annotations delete-reply': 3,
+  'annotations delete': 2,
+  'annotations preview-impact': 1,
 }
 
 for (const module of MODULES) {
