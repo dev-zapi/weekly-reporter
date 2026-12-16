@@ -113,6 +113,7 @@ func (turn Turn) compactTranscript() ([]aiclient.TranscriptMessage, int) {
 	// turns. The timeline bodies remain available in the stored receipts.
 	archive := turn
 	archive.Message = ""
+	archive.PageContext = nil
 	archive.WriteReceipts = slices.Clone(turn.WriteReceipts)
 	for i := range archive.WriteReceipts {
 		archive.WriteReceipts[i].Result = nil

@@ -51,6 +51,7 @@ type AgentTurn struct {
 	FinishedAt             *int64  `json:"finished_at"`
 	ExpectedSessionVersion int64   `json:"expected_session_version"`
 	ModelParametersJson    *string `json:"model_parameters_json"`
+	PageContextJson        *string `json:"page_context_json"`
 }
 
 type AgentWriteReceipt struct {

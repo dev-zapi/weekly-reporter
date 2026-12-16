@@ -339,3 +339,75 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.sourceLink {
+  color: var(--wr-cobalt-dark);
+  font-size: .8125rem;
+  text-decoration: underline;
+  text-underline-offset: .18em;
+}
+
+.dock {
+  position: fixed;
+  z-index: 30;
+  inset-inline-end: 1rem;
+  inset-block-end: max(1rem, env(safe-area-inset-bottom));
+  color: var(--wr-ink);
+}
+
+.dockLauncher,
+.dockPanel {
+  box-shadow: 0 .25rem 1.5rem color-mix(in srgb, var(--wr-ink) 18%, transparent);
+}
+
+.dockPanel {
+  width: min(27rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - 2rem);
+  border: 1px solid var(--wr-line);
+  border-radius: .625rem;
+  background: var(--wr-paper);
+  overflow: hidden;
+}
+
+.dockHeader {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .5rem;
+  padding: .5rem .75rem;
+  border-bottom: 1px solid var(--wr-line);
+}
+
+.dockHeader h2 {
+  font-size: .875rem;
+  font-weight: 600;
+  margin-inline-end: auto;
+}
+
+.dockPanel .dockLayout {
+  display: block;
+}
+
+.dockLayout .conversation {
+  display: flex;
+  flex-direction: column;
+  gap: .625rem;
+  max-height: min(48dvh, 23rem);
+  padding: .75rem;
+  border: 0;
+  border-radius: 0;
+  overflow: auto;
+}
+
+.dockLayout .transcript {
+  overflow: auto;
+  min-height: 0;
+}
+
+.dockLayout .composer {
+  flex-shrink: 0;
+}
+
+.dockLayout .composer textarea {
+  max-height: 9rem;
+}

@@ -17,6 +17,8 @@ export type ScriptedStep =
     text?: string
     toolCalls?: ScriptedToolCall[]
     requiredToolOutput?: string[]
+    requiredSystem?: string[]
+    excludedSystem?: string[]
     parameters?: { reasoning_effort?: string | null; temperature?: number | null }
     waitForCancel?: boolean
   }
@@ -100,6 +102,15 @@ function scriptedStep(input: OpenAIRequest): ScriptedStep | null {
       if (!results.some((result) => result.includes(expected))) {
         throw new Error(`Scripted AI did not receive expected tool output at step ${stepIndex + 1}: ${expected}`)
       }
+    }
+  }
+  if (step.kind === 'stream' && (step.requiredSystem || step.excludedSystem)) {
+    const system = messages.filter((message) => message.role === 'system').map(messageText).join('\n')
+    for (const part of step.requiredSystem ?? []) {
+      if (!system.includes(part)) throw new Error(`Scripted AI did not receive expected system context at step ${stepIndex + 1}: ${part}`)
+    }
+    for (const part of step.excludedSystem ?? []) {
+      if (system.includes(part)) throw new Error(`Scripted AI received stale system context at step ${stepIndex + 1}: ${part}`)
     }
   }
   if (step.kind === 'stream' && step.parameters) {

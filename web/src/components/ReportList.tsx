@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router'
+import { Link, useLocation } from 'react-router'
 import { FileText, Plus, Search, X } from 'lucide-react'
 import { toast } from 'sonner'
+import { useAgentDockPage, type DockNavigation } from '@/app/agent/dock-context'
 import { apiFetch, traceSuffix } from '@/lib/api-client'
 import type { AudienceVariant } from '@/lib/db/schema'
 import { ReportCard, type ReportSummary } from './ReportCard'
@@ -39,6 +40,8 @@ function nextSelection(current: number | null, next: ReportSummary[]): number | 
  * area and a live audience preview in the persistent right context.
  */
 export function ReportList() {
+  const returnContext = (useLocation().state as DockNavigation | null)?.returnFromAgent
+  const reportContext = returnContext?.page === 'reports' ? returnContext : undefined
   const [reports, setReports] = useState<ReportSummary[]>([])
   const [listState, setListState] = useState<ListState>('loading')
   const [listError, setListError] = useState<string | null>(null)
@@ -46,12 +49,17 @@ export function ReportList() {
   const [query, setQuery] = useState('')
   const [searching, setSearching] = useState(false)
   const [searchError, setSearchError] = useState<string | null>(null)
-  const [selectedId, setSelectedId] = useState<number | null>(null)
+  const [selectedId, setSelectedId] = useState<number | null>(reportContext?.reportId ?? null)
   const [previewState, setPreviewState] = useState<PreviewState>({ status: 'idle' })
   const [previewToken, setPreviewToken] = useState(0)
-  const [audience, setAudience] = useState<AudienceVariant>('leadership')
+  const [audience, setAudience] = useState<AudienceVariant>(reportContext?.audience ?? 'leadership')
   const [deletingId, setDeletingId] = useState<number | null>(null)
   const listSequence = useRef(0)
+  const selectedReport = reports.find((report) => report.id === selectedId)
+  useAgentDockPage({
+    page: 'reports', reportId: selectedReport?.id, audience,
+    startDate: selectedReport?.weekStart, endDate: selectedReport?.weekEnd,
+  })
 
   useEffect(() => {
     const sequence = ++listSequence.current

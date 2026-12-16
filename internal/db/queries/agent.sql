@@ -32,12 +32,12 @@ DELETE FROM agent_sessions WHERE id = ?;
 
 -- name: CreateAgentTurn :one
 INSERT INTO agent_turns (
-    session_id, sequence, client_submission_id, message, time_zone, status, protocol, model, created_at, expected_session_version, model_parameters_json
+    session_id, sequence, client_submission_id, message, time_zone, status, protocol, model, created_at, expected_session_version, model_parameters_json, page_context_json
 ) VALUES (
     sqlc.arg(session_id),
     (SELECT coalesce(max(sequence), 0) + 1 FROM agent_turns WHERE session_id = sqlc.arg(session_id)),
     sqlc.arg(client_submission_id), sqlc.arg(message), sqlc.arg(time_zone), 'running',
-    sqlc.arg(protocol), sqlc.arg(model), sqlc.arg(created_at), sqlc.arg(expected_session_version), sqlc.narg(model_parameters_json)
+    sqlc.arg(protocol), sqlc.arg(model), sqlc.arg(created_at), sqlc.arg(expected_session_version), sqlc.narg(model_parameters_json), sqlc.narg(page_context_json)
 )
 RETURNING *;
 

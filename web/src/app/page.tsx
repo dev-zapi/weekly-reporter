@@ -1,7 +1,7 @@
 import { apiFetch, traceSuffix } from '@/lib/api-client'
 
 import { useState, useEffect, useRef, useCallback, useSyncExternalStore } from 'react'
-import { useNavigate } from 'react-router'
+import { useLocation, useNavigate } from 'react-router'
 import { Calendar, Loader2, X } from 'lucide-react'
 import { QuickInputBar } from '@/components/QuickInputBar'
 import { TimelineView } from '@/components/TimelineView'
@@ -19,6 +19,7 @@ import { PlanItemPreviewDialog } from '@/components/PlanItemPreviewDialog'
 import { HIGHLIGHT_DURATION_MS } from '@/lib/reference-constants'
 import { buildPlansDeepLink } from '@/lib/plan-links'
 import { dateOnlyToOffsetInstant } from '@/lib/periods'
+import { useAgentDockPage, type DockNavigation } from '@/app/agent/dock-context'
 import { WorkbenchLayout } from '@/components/WorkbenchLayout'
 import styles from '@/components/timeline.module.css'
 
@@ -72,11 +73,13 @@ function browserTimeZone(): string {
 
 export default function TimelinePage() {
   const navigate = useNavigate()
+  const returnContext = (useLocation().state as DockNavigation | null)?.returnFromAgent
+  const timelineContext = returnContext?.page === 'timeline' ? returnContext : undefined
   const [events, setEvents] = useState<TimelineEvent[]>([])
   const [heatmapData, setHeatmapData] = useState<HeatmapData[]>([])
   const [heatmapError, setHeatmapError] = useState<string | null>(null)
-  const [selectedHeatmapDate, setSelectedHeatmapDate] = useState<string | null>(null)
-  const [selectedEventId, setSelectedEventId] = useState<number | null>(null)
+  const [selectedHeatmapDate, setSelectedHeatmapDate] = useState<string | null>(timelineContext?.startDate ?? null)
+  const [selectedEventId, setSelectedEventId] = useState<number | null>(timelineContext?.eventId ?? null)
   const [selectedSources, setSelectedSources] = useState<SourceFilter[]>(() => {
     if (typeof window !== 'undefined') {
       const saved = sessionStorage.getItem('selectedSources')
@@ -202,6 +205,12 @@ export default function TimelinePage() {
     && events.some((event) => event.id === selectedEventId)
     ? selectedEventId
     : events[0]?.id ?? null
+
+  const visibleDate = selectedTags.length ? undefined : selectedHeatmapDate ?? undefined
+  useAgentDockPage({
+    page: 'timeline', startDate: visibleDate, endDate: visibleDate,
+    eventId: selectedEventId === activeEventId ? activeEventId ?? undefined : undefined,
+  })
 
   // 滚动到底部自动加载更多
   useEffect(() => {

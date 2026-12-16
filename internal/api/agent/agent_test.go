@@ -59,12 +59,15 @@ func TestAgentTurnAdmissionReplayAndStop(t *testing.T) {
 	}
 	sessionPath := "/api/agent/sessions/" + strconv.FormatInt(session.ID, 10)
 	turnsPath := sessionPath + "/turns"
-	submission := `{"message":"Yesterday’s work","timeZone":"America/New_York","expectedSessionVersion":0,"clientSubmissionId":"first","reasoningEffort":"medium"}`
+	submission := `{"message":"Yesterday’s work","timeZone":"America/New_York","expectedSessionVersion":0,"clientSubmissionId":"first","reasoningEffort":"medium","pageContext":{"page":"timeline","eventId":27}}`
 
 	first := make(chan *httptest.ResponseRecorder, 1)
 	go func() { first <- request(http.MethodPost, turnsPath, submission) }()
 	select {
 	case modelRequest := <-started:
+		if !strings.Contains(modelRequest.System, `Current page hints (this turn only): {"page":"timeline","eventId":27}`) {
+			t.Fatalf("model did not receive the active page: %s", modelRequest.System)
+		}
 		if modelRequest.OmitTemperature || modelRequest.Temperature != 0 {
 			t.Fatalf("actual model sampling = %+v", modelRequest)
 		}
@@ -89,6 +92,14 @@ func TestAgentTurnAdmissionReplayAndStop(t *testing.T) {
 	changedEffort := request(http.MethodPost, turnsPath, strings.Replace(submission, "medium", "high", 1))
 	if changedEffort.Code != http.StatusConflict {
 		t.Fatalf("changed reasoning effort replay: %d %s", changedEffort.Code, changedEffort.Body)
+	}
+	changedPage := request(http.MethodPost, turnsPath, strings.Replace(submission, `"eventId":27`, `"eventId":28`, 1))
+	if changedPage.Code != http.StatusConflict {
+		t.Fatalf("changed page context replay: %d %s", changedPage.Code, changedPage.Body)
+	}
+	invalidPage := request(http.MethodPost, turnsPath, strings.Replace(submission, `"page":"timeline"`, `"page":"plans"`, 1))
+	if invalidPage.Code != http.StatusBadRequest {
+		t.Fatalf("invalid page context: %d %s", invalidPage.Code, invalidPage.Body)
 	}
 	another := request(http.MethodPost, turnsPath, `{"message":"A second turn","timeZone":"America/New_York","expectedSessionVersion":1,"clientSubmissionId":"second"}`)
 	if another.Code != http.StatusConflict {
@@ -127,6 +138,7 @@ func TestAgentTurnAdmissionReplayAndStop(t *testing.T) {
 	persisted := request(http.MethodGet, turnPath, "")
 	if persisted.Code != http.StatusOK || !strings.Contains(persisted.Body.String(), "Partial response.") ||
 		!strings.Contains(persisted.Body.String(), `"status":"aborted"`) ||
+		!strings.Contains(persisted.Body.String(), `"pageContext":{"page":"timeline","eventId":27}`) ||
 		!strings.Contains(persisted.Body.String(), `"requestedReasoningEffort":"medium"`) ||
 		!strings.Contains(persisted.Body.String(), `"effortFallback":true`) ||
 		!strings.Contains(persisted.Body.String(), `"temperature":0`) {

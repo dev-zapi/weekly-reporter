@@ -103,12 +103,24 @@ export type SyncReceipt = {
 
 export const syncOperation = 'collect_sources.sync'
 
+export type PageContext = {
+  page: 'timeline' | 'plans' | 'reports'
+  startDate?: string
+  endDate?: string
+  eventId?: number
+  scope?: 'week' | 'month'
+  itemId?: number
+  reportId?: number
+  audience?: 'leadership' | 'personal'
+}
+
 export type Turn = {
   id: number
   sequence: number
   clientSubmissionId: string
   message: string
   timeZone: string
+  pageContext?: PageContext
   status: 'running' | 'completed' | 'aborted' | 'failed'
   model: string
   protocol: string
@@ -122,6 +134,7 @@ export type History = { session: Session; turns: Turn[]; before?: number }
 export type Submission = {
   message: string
   timeZone: string
+  pageContext?: PageContext
   expectedSessionVersion: number
   clientSubmissionId: string
   reasoningEffort?: ReasoningEffort

@@ -246,7 +246,7 @@ func writeError(w http.ResponseWriter, err error) {
 		respond.Error(w, http.StatusNotFound, "Agent session or turn not found.", "AGENT_NOT_FOUND")
 	case errors.Is(err, systemagent.ErrSubmissionConflict), errors.Is(err, systemagent.ErrConflict), errors.Is(err, systemagent.ErrArchivedSession):
 		respond.Error(w, http.StatusConflict, err.Error(), "AGENT_CONFLICT")
-	case errors.Is(err, systemagent.ErrInvalidInput), errors.Is(err, systemagent.ErrInvalidSessionEdit):
+	case errors.Is(err, systemagent.ErrInvalidInput), errors.Is(err, systemagent.ErrInvalidPageContext), errors.Is(err, systemagent.ErrInvalidSessionEdit):
 		respond.Error(w, http.StatusBadRequest, err.Error(), "INVALID_AGENT_INPUT")
 	case errors.Is(err, systemagent.ErrModelMissing):
 		respond.Error(w, http.StatusConflict, err.Error(), "AGENT_MODEL_REQUIRED")

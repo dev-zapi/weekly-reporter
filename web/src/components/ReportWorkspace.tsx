@@ -25,6 +25,7 @@ import { ReportReviewGate } from '@/components/report/ReportReviewGate'
 import { AnnotatedFinal } from '@/components/report/annotations/AnnotatedFinal'
 import { AnnotationImpactPreview } from '@/components/report/annotations/AnnotationImpactPreview'
 import type { AnnotationImpact } from '@/components/report/annotations/impact'
+import { useAgentDockPage } from '@/app/agent/dock-context'
 import { WorkbenchLayout } from '@/components/WorkbenchLayout'
 import type { AudienceVariant, FinalStatus, Report, ReportVariant } from '@/lib/db/schema'
 import { EMPTY_SOURCE_DRAFT } from '@/lib/reports/source-draft'
@@ -137,6 +138,11 @@ export function ReportWorkspace({
   const hasSource = Boolean(currentVariant?.sourceDraft)
   const finalStatus: FinalStatus = currentVariant?.finalStatus ?? 'none'
   const sourceRevision = currentVariant?.sourceRevision ?? 0
+  const visibleReport = bundle?.id === reportId ? bundle : undefined
+  useAgentDockPage({
+    page: 'reports', reportId, audience: requestedAudience ?? (visibleReport ? variant : undefined),
+    startDate: visibleReport?.weekStart, endDate: visibleReport?.weekEnd,
+  }, undefined, Number.isSafeInteger(reportId) && reportId > 0)
 
   useEffect(() => {
     let cancelled = false

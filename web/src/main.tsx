@@ -68,7 +68,7 @@ function AppLayout({ authEnabled }: { authEnabled: boolean }) {
       <ThemeProvider>
         <SyncAllSourcesProvider>
           <AppShell>
-            <Outlet />
+            <AgentWorkspace><Outlet /></AgentWorkspace>
           </AppShell>
         </SyncAllSourcesProvider>
       </ThemeProvider>
@@ -82,7 +82,7 @@ function Root({ authEnabled }: { authEnabled: boolean }) {
       element: <AppLayout authEnabled={authEnabled} />,
       children: [
         { path: '/', element: <TimelinePage /> },
-        { path: '/agent/:sessionId?', element: <AgentWorkspace /> },
+        { path: '/agent/:sessionId?', element: <></> },
         { path: '/new', element: <NewReportPage /> },
         { path: '/edit/:id', element: <EditReportPage /> },
         { path: '/plans', element: <PlansPage /> },

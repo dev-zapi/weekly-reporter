@@ -96,9 +96,12 @@ func (s *Service) RunTurn(prepared PreparedTurn, emit func(StreamEvent) error) {
 func (s *Service) runModel(prepared PreparedTurn, turn *Turn, emit func(StreamEvent) error) (*string, error) {
 	ctx := prepared.ctx
 	system := strings.Replace(prepared.system, "Never claim to have written or changed anything. ", "", 1) +
-		"\n" + manualEventInstructions + "\nUse collect_sources to inspect configured sources and propose a separately approved sync. Read pending_changes.get for the sync receipt before reporting its results.\nBrowser timezone: " + turn.TimeZone +
+		"\n" + taskInstructions + "\n" + manualEventInstructions + "\nUse collect_sources to inspect configured sources and propose a separately approved sync. Read pending_changes.get for the sync receipt before reporting its results.\nBrowser timezone: " + turn.TimeZone +
 		". Request time: " + prepared.requestTime.Format(time.RFC3339) +
 		". The work week is Sunday through Friday, with Saturday assigned to the next work week."
+	if page := encodePageContext(turn.PageContext); page != nil {
+		system += "\nCurrent page hints (this turn only): " + *page
+	}
 	budget := modelInputBudget(maxOutputTokens)
 	history, size, evidence, err := s.transcript(ctx, prepared.sessionID, turn.Sequence, len(system), turn.Message, budget)
 	if errors.Is(err, errContextLimit) {
