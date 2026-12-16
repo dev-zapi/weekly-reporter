@@ -1,0 +1,227 @@
+.surface {
+  container-type: inline-size;
+}
+
+.actions,
+.composerActions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.actions {
+  padding-bottom: 12px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--secondary);
+}
+
+.actions p,
+.ledger p,
+.card p {
+  margin: 0;
+}
+
+.primaryButton,
+.secondaryButton,
+.annotationNumber:is(button) {
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 5px 9px;
+  cursor: pointer;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.primaryButton {
+  background: var(--cobalt-dark);
+  border-color: var(--cobalt-dark);
+  color: white;
+}
+
+.primaryButton:disabled,
+.secondaryButton:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.secondaryButton,
+.annotationNumber:is(button) {
+  background: white;
+  color: var(--cobalt-dark);
+}
+
+.composer {
+  display: grid;
+  gap: 10px;
+  margin: 0 0 16px;
+  padding: 12px;
+  background: #f7fafc;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font-size: 13px;
+}
+
+.composer blockquote {
+  margin: 0;
+  padding-left: 8px;
+  border-left: 2px solid var(--cobalt-dark);
+  max-height: 5em;
+  overflow: auto;
+}
+
+.composer label {
+  display: grid;
+  gap: 6px;
+  font-weight: 600;
+}
+
+.composer textarea {
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: white;
+  color: var(--ink);
+  resize: vertical;
+}
+
+.composerActions {
+  justify-content: flex-end;
+}
+
+.columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(140px, 29%);
+  align-items: start;
+  gap: 20px;
+}
+
+.document {
+  min-width: 0;
+}
+
+.document [data-report-block] {
+  scroll-margin-block: 20px;
+}
+
+.document [data-report-block]:focus-visible {
+  outline: 2px solid var(--cobalt-dark);
+  outline-offset: 3px;
+}
+
+.document [data-annotation-highlight="saved"],
+.document pre:has(> [data-annotation-highlight="saved"]) {
+  background: #fff5d7;
+}
+
+.document [data-annotation-highlight="focused"],
+.document pre:has(> [data-annotation-highlight="focused"]) {
+  background: #ffe4a0;
+}
+
+.document tr[data-annotation-highlight] :is(th, td) {
+  background: inherit;
+}
+
+.document ::highlight(report-annotation) {
+  background: #ffedab;
+  color: #243247;
+}
+
+.document ::highlight(report-annotation-focused) {
+  background: #ffd26b;
+  color: #182437;
+}
+
+.ledger {
+  min-width: 0;
+  padding-left: 12px;
+  border-left: 1px solid var(--line);
+  color: var(--secondary);
+  font-size: 12px;
+}
+
+.ledger h3 {
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 650;
+  margin: 0 0 8px;
+}
+
+.cards {
+  display: flex;
+  flex-direction: column;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.card {
+  margin-top: var(--annotation-gap, 0);
+  margin-bottom: 8px;
+  display: flow-root;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: #fafbfd;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.card p {
+  margin-top: 4px;
+  white-space: pre-wrap;
+}
+
+.annotationNumber {
+  color: var(--secondary);
+  font-family: var(--font-geist-mono), ui-monospace, monospace;
+}
+
+.annotationNumber:is(button) {
+  padding: 2px 5px;
+}
+
+.annotationNumber[aria-pressed="true"] {
+  border-color: var(--cobalt-dark);
+  background: #e9f0fd;
+}
+
+.quote,
+.unplaced {
+  display: block;
+  color: var(--secondary);
+  margin-top: 4px;
+}
+
+.quote {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.error {
+  margin: 0 0 12px;
+  color: #a11b23;
+  font-size: 13px;
+}
+
+@container (max-width: 560px) {
+  .columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ledger {
+    padding: 12px 0 0;
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+
+  .card {
+    margin-top: 0;
+  }
+}

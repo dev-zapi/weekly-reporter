@@ -292,7 +292,21 @@
     {
       "idx": 41,
       "version": "6",
-      "when": 1797411602000,
+      "when": 1797382800000,
+      "tag": "0041_final_report_revision",
+      "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "6",
+      "when": 1797382800001,
+      "tag": "0042_report_annotations",
+      "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "6",
+      "when": 1797382800002,
       "tag": "0043_system_agent_sessions",
       "breakpoints": true
     }

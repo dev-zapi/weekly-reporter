@@ -257,7 +257,7 @@ func (q *Queries) GetLatestGenerationTurnForReportRoutes(ctx context.Context, se
 }
 
 const getReportForReportRoutes = `-- name: GetReportForReportRoutes :one
-SELECT id, title, content, week_start, week_end, created_at, updated_at, ai_style_override FROM reports
+SELECT id, title, content, week_start, week_end, created_at, updated_at, ai_style_override, legacy_final_revision FROM reports
 WHERE id = ?
 LIMIT 1
 `
@@ -274,6 +274,7 @@ func (q *Queries) GetReportForReportRoutes(ctx context.Context, id int64) (Repor
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.AiStyleOverride,
+		&i.LegacyFinalRevision,
 	)
 	return i, err
 }
@@ -457,19 +458,21 @@ func (q *Queries) InsertReportSnapshotForReportRoutes(ctx context.Context, arg I
 }
 
 const insertReportVariantForReportRoutes = `-- name: InsertReportVariantForReportRoutes :one
-INSERT INTO report_variants (report_id, variant, source_draft, final_status, source_revision, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?)
+INSERT INTO report_variants (report_id, variant, source_draft, final_content, final_status, source_revision, final_revision, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING id
 `
 
 type InsertReportVariantForReportRoutesParams struct {
-	ReportID       int64  `json:"report_id"`
-	Variant        string `json:"variant"`
-	SourceDraft    string `json:"source_draft"`
-	FinalStatus    string `json:"final_status"`
-	SourceRevision int64  `json:"source_revision"`
-	CreatedAt      int64  `json:"created_at"`
-	UpdatedAt      int64  `json:"updated_at"`
+	ReportID       int64   `json:"report_id"`
+	Variant        string  `json:"variant"`
+	SourceDraft    string  `json:"source_draft"`
+	FinalContent   *string `json:"final_content"`
+	FinalStatus    string  `json:"final_status"`
+	SourceRevision int64   `json:"source_revision"`
+	FinalRevision  int64   `json:"final_revision"`
+	CreatedAt      int64   `json:"created_at"`
+	UpdatedAt      int64   `json:"updated_at"`
 }
 
 func (q *Queries) InsertReportVariantForReportRoutes(ctx context.Context, arg InsertReportVariantForReportRoutesParams) (int64, error) {
@@ -477,8 +480,10 @@ func (q *Queries) InsertReportVariantForReportRoutes(ctx context.Context, arg In
 		arg.ReportID,
 		arg.Variant,
 		arg.SourceDraft,
+		arg.FinalContent,
 		arg.FinalStatus,
 		arg.SourceRevision,
+		arg.FinalRevision,
 		arg.CreatedAt,
 		arg.UpdatedAt,
 	)
@@ -950,7 +955,7 @@ func (q *Queries) ListReportSnapshotsForReportRoutes(ctx context.Context, arg Li
 const listReportVariantsForReportRoutes = `-- name: ListReportVariantsForReportRoutes :many
 SELECT id, report_id, variant, source_draft, final_content, final_status, template_id, template_name,
        template_content, CAST(structure_completeness_rule AS BLOB) AS structure_completeness_rule,
-       ai_style, accepted_proposal_id, source_revision, created_at, updated_at
+       ai_style, accepted_proposal_id, source_revision, final_revision, created_at, updated_at
 FROM report_variants
 WHERE (?1 = 0 OR id = ?2)
   AND (?3 = 0 OR report_id = ?4)
@@ -977,6 +982,7 @@ type ListReportVariantsForReportRoutesRow struct {
 	AiStyle                   *string `json:"ai_style"`
 	AcceptedProposalID        *int64  `json:"accepted_proposal_id"`
 	SourceRevision            int64   `json:"source_revision"`
+	FinalRevision             int64   `json:"final_revision"`
 	CreatedAt                 int64   `json:"created_at"`
 	UpdatedAt                 int64   `json:"updated_at"`
 }
@@ -1012,6 +1018,7 @@ func (q *Queries) ListReportVariantsForReportRoutes(ctx context.Context, arg Lis
 			&i.AiStyle,
 			&i.AcceptedProposalID,
 			&i.SourceRevision,
+			&i.FinalRevision,
 			&i.CreatedAt,
 			&i.UpdatedAt,
 		); err != nil {
@@ -1030,7 +1037,7 @@ func (q *Queries) ListReportVariantsForReportRoutes(ctx context.Context, arg Lis
 
 const listReportsForReportRoutes = `-- name: ListReportsForReportRoutes :many
 
-SELECT id, title, content, week_start, week_end, created_at, updated_at, ai_style_override FROM reports
+SELECT id, title, content, week_start, week_end, created_at, updated_at, ai_style_override, legacy_final_revision FROM reports
 ORDER BY created_at DESC
 LIMIT ?2 OFFSET ?1
 `
@@ -1079,6 +1086,7 @@ func (q *Queries) ListReportsForReportRoutes(ctx context.Context, arg ListReport
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.AiStyleOverride,
+			&i.LegacyFinalRevision,
 		); err != nil {
 			return nil, err
 		}
@@ -1166,7 +1174,7 @@ const updateReportContentForReportRoutes = `-- name: UpdateReportContentForRepor
 UPDATE reports
 SET content = ?, updated_at = ?
 WHERE id = ?
-RETURNING id, title, content, week_start, week_end, created_at, updated_at, ai_style_override
+RETURNING id, title, content, week_start, week_end, created_at, updated_at, ai_style_override, legacy_final_revision
 `
 
 type UpdateReportContentForReportRoutesParams struct {
@@ -1187,6 +1195,37 @@ func (q *Queries) UpdateReportContentForReportRoutes(ctx context.Context, arg Up
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.AiStyleOverride,
+		&i.LegacyFinalRevision,
+	)
+	return i, err
+}
+
+const updateReportLegacyFinal = `-- name: UpdateReportLegacyFinal :one
+UPDATE reports
+SET content = ?, updated_at = ?, legacy_final_revision = legacy_final_revision + 1
+WHERE id = ?
+RETURNING id, title, content, week_start, week_end, created_at, updated_at, ai_style_override, legacy_final_revision
+`
+
+type UpdateReportLegacyFinalParams struct {
+	Content   string `json:"content"`
+	UpdatedAt int64  `json:"updated_at"`
+	ID        int64  `json:"id"`
+}
+
+func (q *Queries) UpdateReportLegacyFinal(ctx context.Context, arg UpdateReportLegacyFinalParams) (Report, error) {
+	row := q.db.QueryRowContext(ctx, updateReportLegacyFinal, arg.Content, arg.UpdatedAt, arg.ID)
+	var i Report
+	err := row.Scan(
+		&i.ID,
+		&i.Title,
+		&i.Content,
+		&i.WeekStart,
+		&i.WeekEnd,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.AiStyleOverride,
+		&i.LegacyFinalRevision,
 	)
 	return i, err
 }
@@ -1195,7 +1234,7 @@ const updateReportTitleForReportRoutes = `-- name: UpdateReportTitleForReportRou
 UPDATE reports
 SET title = ?, updated_at = ?
 WHERE id = ?
-RETURNING id, title, content, week_start, week_end, created_at, updated_at, ai_style_override
+RETURNING id, title, content, week_start, week_end, created_at, updated_at, ai_style_override, legacy_final_revision
 `
 
 type UpdateReportTitleForReportRoutesParams struct {
@@ -1216,58 +1255,25 @@ func (q *Queries) UpdateReportTitleForReportRoutes(ctx context.Context, arg Upda
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.AiStyleOverride,
+		&i.LegacyFinalRevision,
 	)
 	return i, err
 }
 
-const updateReportVariantFinalForReportRoutes = `-- name: UpdateReportVariantFinalForReportRoutes :exec
-UPDATE report_variants
-SET final_content = ?1,
-    final_status = 'current',
-    updated_at = ?2,
-    template_id = COALESCE(?3, template_id),
-    template_name = COALESCE(?4, template_name),
-    template_content = COALESCE(?5, template_content),
-    ai_style = COALESCE(?6, ai_style)
-WHERE id = ?7
-`
-
-type UpdateReportVariantFinalForReportRoutesParams struct {
-	FinalContent    *string `json:"final_content"`
-	UpdatedAt       int64   `json:"updated_at"`
-	TemplateID      *string `json:"template_id"`
-	TemplateName    *string `json:"template_name"`
-	TemplateContent *string `json:"template_content"`
-	AiStyle         *string `json:"ai_style"`
-	ID              int64   `json:"id"`
-}
-
-// PUT final's dynamic drizzle set(): the template snapshot columns and ai_style
-// are only rewritten when the route resolved them (absent keys keep the stored
-// value), hence COALESCE(narg). final_content/final_status/updated_at always
-// are. structure_completeness_rule is deliberately never written (ADR-0021).
-func (q *Queries) UpdateReportVariantFinalForReportRoutes(ctx context.Context, arg UpdateReportVariantFinalForReportRoutesParams) error {
-	_, err := q.db.ExecContext(ctx, updateReportVariantFinalForReportRoutes,
-		arg.FinalContent,
-		arg.UpdatedAt,
-		arg.TemplateID,
-		arg.TemplateName,
-		arg.TemplateContent,
-		arg.AiStyle,
-		arg.ID,
-	)
-	return err
-}
-
 const updateReportVariantSourceForReportRoutes = `-- name: UpdateReportVariantSourceForReportRoutes :exec
 UPDATE report_variants
-SET source_draft = ?, source_revision = ?, final_status = ?, updated_at = ?
-WHERE id = ?
+SET source_draft = ?1,
+    source_revision = ?2,
+    final_revision = ?3,
+    final_status = ?4,
+    updated_at = ?5
+WHERE id = ?6
 `
 
 type UpdateReportVariantSourceForReportRoutesParams struct {
 	SourceDraft    string `json:"source_draft"`
 	SourceRevision int64  `json:"source_revision"`
+	FinalRevision  int64  `json:"final_revision"`
 	FinalStatus    string `json:"final_status"`
 	UpdatedAt      int64  `json:"updated_at"`
 	ID             int64  `json:"id"`
@@ -1278,9 +1284,54 @@ func (q *Queries) UpdateReportVariantSourceForReportRoutes(ctx context.Context, 
 	_, err := q.db.ExecContext(ctx, updateReportVariantSourceForReportRoutes,
 		arg.SourceDraft,
 		arg.SourceRevision,
+		arg.FinalRevision,
 		arg.FinalStatus,
 		arg.UpdatedAt,
 		arg.ID,
 	)
 	return err
+}
+
+const writeReportVariantFinal = `-- name: WriteReportVariantFinal :one
+UPDATE report_variants
+SET final_content = ?1,
+    final_status = 'current',
+    final_revision = final_revision + 1,
+    updated_at = ?2,
+    template_id = COALESCE(?3, template_id),
+    template_name = COALESCE(?4, template_name),
+    template_content = COALESCE(?5, template_content),
+    ai_style = COALESCE(?6, ai_style),
+    accepted_proposal_id = COALESCE(?7, accepted_proposal_id)
+WHERE id = ?8
+RETURNING final_revision
+`
+
+type WriteReportVariantFinalParams struct {
+	FinalContent       *string `json:"final_content"`
+	UpdatedAt          int64   `json:"updated_at"`
+	TemplateID         *string `json:"template_id"`
+	TemplateName       *string `json:"template_name"`
+	TemplateContent    *string `json:"template_content"`
+	AiStyle            *string `json:"ai_style"`
+	AcceptedProposalID *int64  `json:"accepted_proposal_id"`
+	ID                 int64   `json:"id"`
+}
+
+// A final write advances the revision even if the submitted content is unchanged.
+// Omitted template, style, and proposal fields keep their existing values.
+func (q *Queries) WriteReportVariantFinal(ctx context.Context, arg WriteReportVariantFinalParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, writeReportVariantFinal,
+		arg.FinalContent,
+		arg.UpdatedAt,
+		arg.TemplateID,
+		arg.TemplateName,
+		arg.TemplateContent,
+		arg.AiStyle,
+		arg.AcceptedProposalID,
+		arg.ID,
+	)
+	var final_revision int64
+	err := row.Scan(&final_revision)
+	return final_revision, err
 }

@@ -437,7 +437,7 @@ func acceptProposalHandler(deps Deps) http.HandlerFunc {
 // acceptGenerationProposal 复刻 service.ts 的 acceptGenerationProposal 事务。
 func acceptGenerationProposal(ctx context.Context, deps Deps, reportID, sessionID, proposalID int64) (*acceptProposalResult, error) {
 	var result *acceptProposalResult
-	err := deps.Queries.InTx(ctx, func(tx *db.Queries) error {
+	err := deps.Queries.InImmediateTx(ctx, func(tx *db.Queries) error {
 		session, err := tx.GetGenerationSessionForReportRoutes(ctx, db.GetGenerationSessionForReportRoutesParams{
 			ID:       sessionID,
 			ReportID: reportID,
@@ -489,7 +489,7 @@ func acceptGenerationProposal(ctx context.Context, deps Deps, reportID, sessionI
 
 		now := nowUnix()
 		content := proposal.Content
-		if err := tx.UpdateReportVariantAcceptedForGenerationEngine(ctx, db.UpdateReportVariantAcceptedForGenerationEngineParams{
+		finalRevision, err := tx.WriteReportVariantFinal(ctx, db.WriteReportVariantFinalParams{
 			FinalContent:       &content,
 			TemplateID:         &session.TemplateID,
 			TemplateName:       &session.TemplateName,
@@ -498,7 +498,8 @@ func acceptGenerationProposal(ctx context.Context, deps Deps, reportID, sessionI
 			AcceptedProposalID: &proposal.ID,
 			UpdatedAt:          now,
 			ID:                 currentVariant.ID,
-		}); err != nil {
+		})
+		if err != nil {
 			return err
 		}
 		if err := tx.UpdateGenerationProposalAcceptedForGenerationEngine(ctx, db.UpdateGenerationProposalAcceptedForGenerationEngineParams{
@@ -575,6 +576,7 @@ func acceptGenerationProposal(ctx context.Context, deps Deps, reportID, sessionI
 				SourceDraft:               currentVariant.SourceDraft,
 				FinalContent:              &content,
 				FinalStatus:               "current",
+				FinalRevision:             finalRevision,
 				TemplateID:                &session.TemplateID,
 				TemplateName:              &session.TemplateName,
 				TemplateContent:           &session.TemplateContent,

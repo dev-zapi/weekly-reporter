@@ -277,14 +277,34 @@ type RawEvent struct {
 }
 
 type Report struct {
-	ID              int64   `json:"id"`
-	Title           string  `json:"title"`
-	Content         string  `json:"content"`
-	WeekStart       string  `json:"week_start"`
-	WeekEnd         string  `json:"week_end"`
-	CreatedAt       int64   `json:"created_at"`
-	UpdatedAt       int64   `json:"updated_at"`
-	AiStyleOverride *string `json:"ai_style_override"`
+	ID                  int64   `json:"id"`
+	Title               string  `json:"title"`
+	Content             string  `json:"content"`
+	WeekStart           string  `json:"week_start"`
+	WeekEnd             string  `json:"week_end"`
+	CreatedAt           int64   `json:"created_at"`
+	UpdatedAt           int64   `json:"updated_at"`
+	AiStyleOverride     *string `json:"ai_style_override"`
+	LegacyFinalRevision int64   `json:"legacy_final_revision"`
+}
+
+type ReportAnnotation struct {
+	ID        int64  `json:"id"`
+	VariantID int64  `json:"variant_id"`
+	Number    int64  `json:"number"`
+	Body      string `json:"body"`
+	Anchor    string `json:"anchor"`
+	Status    string `json:"status"`
+	Revision  int64  `json:"revision"`
+	Author    string `json:"author"`
+	CreatedAt int64  `json:"created_at"`
+	UpdatedAt int64  `json:"updated_at"`
+}
+
+type ReportAnnotationCounter struct {
+	VariantID  int64 `json:"variant_id"`
+	ReportID   int64 `json:"report_id"`
+	LastNumber int64 `json:"last_number"`
 }
 
 type ReportEventSnapshot struct {
@@ -318,6 +338,7 @@ type ReportVariant struct {
 	UpdatedAt                 int64            `json:"updated_at"`
 	AcceptedProposalID        *int64           `json:"accepted_proposal_id"`
 	StructureCompletenessRule *json.RawMessage `json:"structure_completeness_rule"`
+	FinalRevision             int64            `json:"final_revision"`
 }
 
 type SentenceSnippet struct {

@@ -525,6 +525,7 @@ func TestAcceptProposalRoute(t *testing.T) {
 		Variant struct {
 			FinalContent       *string `json:"finalContent"`
 			FinalStatus        string  `json:"finalStatus"`
+			FinalRevision      int64   `json:"finalRevision"`
 			AcceptedProposalID *int64  `json:"acceptedProposalId"`
 		} `json:"variant"`
 	}
@@ -535,7 +536,7 @@ func TestAcceptProposalRoute(t *testing.T) {
 		t.Fatalf("body = %s", rec.Body.String())
 	}
 	if body.Variant.FinalContent == nil || *body.Variant.FinalContent != "# 提案正文" ||
-		body.Variant.FinalStatus != "current" ||
+		body.Variant.FinalStatus != "current" || body.Variant.FinalRevision != 1 ||
 		body.Variant.AcceptedProposalID == nil || *body.Variant.AcceptedProposalID != proposalID {
 		t.Fatalf("variant = %+v", body.Variant)
 	}
