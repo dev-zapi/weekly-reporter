@@ -53,8 +53,10 @@ test('Create text and whole-block annotations, then find their highlights after 
     await page.getByRole('button', { name: 'Annotate block' }).click()
     await page.getByRole('textbox', { name: 'Annotation' }).fill('Leadership note')
     await page.getByRole('button', { name: 'Add annotation', exact: true }).click()
+    await page.getByRole('button', { name: 'Review annotations' }).click()
     await expect(page.getByRole('button', { name: 'Locate A1' })).toBeVisible()
     await page.reload()
+    await page.getByRole('button', { name: 'Review annotations' }).click()
     await expect(page.getByText('Leadership note')).toBeVisible()
     await expect(page.getByText('Explain the rollout')).toHaveCount(0)
   } finally {
@@ -111,5 +113,57 @@ test('Reopen a thread from an event backlink and delete its reply', async ({ pag
   } finally {
     await request.delete(`/api/reports/${reportID}`)
     await request.delete(`/api/events/${eventID}`)
+  }
+})
+
+test('Preview edited anchors, then confirm one of two locations from the mobile review ledger', async ({ page, request }) => {
+  const report = await request.post('/api/reports', {
+    data: {
+      title: 'Edited annotation anchors',
+      weekStart: '2027-10-03T00:00:00.000Z',
+      weekEnd: '2027-10-08T00:00:00.000Z',
+    },
+  })
+  expect(report.status()).toBe(201)
+  const { report: { id: reportID } } = await report.json()
+  const path = `/api/reports/${reportID}/variants/leadership/annotations`
+  try {
+    expect((await request.put(`/api/reports/${reportID}/final`, {
+      data: { variant: 'leadership', content: 'We launched Orion quietly.' },
+    })).ok()).toBe(true)
+    expect((await request.post(path, {
+      data: { body: 'Verify the rollout', anchor: { exact: 'Orion' } },
+    })).status()).toBe(201)
+
+    await page.setViewportSize({ width: 1500, height: 900 })
+    await page.goto(`/edit/${reportID}?audience=leadership`)
+    await page.getByRole('button', { name: 'Report content' }).click()
+    await page.getByRole('tab', { name: 'Edit final' }).click()
+    const editor = page.locator('.milkdown .ProseMirror')
+    await editor.fill('Orion went live.')
+    await editor.press('End')
+    await editor.press('Enter')
+    await editor.pressSequentially('Orion is ready.')
+    const preview = page.getByRole('region', { name: 'Annotation impact preview' })
+    await expect(preview.getByText('1 to review')).toBeVisible({ timeout: 5000 })
+    await expect(preview.getByText('Ambiguous quote')).toBeVisible()
+    await page.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(page.getByRole('region', { name: 'Saved annotation impact' }).getByText('1 to review')).toBeVisible()
+
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.getByRole('button', { name: 'Review annotations' }).click()
+    await page.getByRole('button', { name: 'Change anchor A1' }).click()
+    await page.getByRole('button', { name: /Orion is ready/ }).click()
+    await expect(page.getByRole('button', { name: 'Save anchor' })).toBeEnabled()
+    let detail = await (await request.get(`${path}/A1`)).json()
+    expect(detail.resolution.state).toBe('ambiguous')
+    expect(detail.revision).toBe(1)
+    await page.getByRole('button', { name: 'Save anchor' }).click()
+    await expect(page.getByText('Reanchored', { exact: true })).toBeVisible()
+    detail = await (await request.get(`${path}/A1`)).json()
+    expect(detail.anchor.block.text).toBe('Orion is ready.')
+    expect(detail.revision).toBe(2)
+  } finally {
+    await request.delete(`/api/reports/${reportID}`)
   }
 })

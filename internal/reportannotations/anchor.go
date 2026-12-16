@@ -133,41 +133,123 @@ func quoteLocations(blocks []Block, exact, prefix, suffix string) []Location {
 	return matches
 }
 
-// Resolve highlights a saved block identity in the current final. An
-// unchanged block takes its original position, while unique moves keep their
-// saved quote. Identical blocks in separate sections keep their heading path.
+// Resolve derives a display location from the current final and preserves the saved anchor.
 func Resolve(anchor Anchor, blocks []Block) Resolution {
-	var matching, sameSection []Block
-	for _, candidate := range blocks {
-		if candidate.ID != anchor.Block.ID || candidate.Type != anchor.Block.Type || candidate.Text != anchor.Block.Text {
-			continue
-		}
-		if sameHeadingPath(candidate.HeadingPath, anchor.Block.HeadingPath) {
-			if candidate.Index == anchor.Block.Index {
-				matching = []Block{candidate}
-				sameSection = matching
-				break
+	original := anchor.Block
+	var identical, sameSection []Block
+	for _, block := range blocks {
+		if block.ID == original.ID && block.Type == original.Type && block.Text == original.Text {
+			identical = append(identical, block)
+			if sameHeadingPath(block.HeadingPath, original.HeadingPath) {
+				sameSection = append(sameSection, block)
 			}
-			sameSection = append(sameSection, candidate)
 		}
-		matching = append(matching, candidate)
 	}
 	if len(sameSection) > 0 {
-		matching = sameSection
+		identical = sameSection
 	}
-	selector := anchor.Selector
-	locations := quoteLocations(matching, selector.Exact, selector.Prefix, selector.Suffix)
+	if len(identical) == 1 {
+		if match := locateQuote(identical, anchor.Selector); match.State != "" {
+			if match.Location != nil && match.Block.Index == original.Index && sameHeadingPath(match.Block.HeadingPath, original.HeadingPath) {
+				match.State = "active"
+			}
+			return match
+		}
+	}
+
+	if similar := mostSimilarBlock(original, blocks); similar != nil {
+		if match := locateQuote([]Block{*similar}, anchor.Selector); match.State != "" {
+			return match
+		}
+		return Resolution{State: "edited", Candidates: []Location{wholeBlock(*similar)}}
+	}
+
+	if match := locateQuote(blocks, anchor.Selector); match.State != "" {
+		return match
+	}
+
+	var nearby []Location
+	for _, block := range blocks {
+		if block.Type == original.Type && block.Index >= original.Index-3 && block.Index <= original.Index+3 {
+			nearby = append(nearby, wholeBlock(block))
+		}
+	}
+	if len(nearby) > 0 {
+		distance := func(index int) int { return max(index-original.Index, original.Index-index) }
+		slices.SortStableFunc(nearby, func(a, b Location) int { return distance(a.Block.Index) - distance(b.Block.Index) })
+		return Resolution{State: "edited", Candidates: nearby}
+	}
+	return Resolution{State: "lost"}
+}
+
+func wholeBlock(block Block) Location {
+	return Location{Block: block, End: len([]rune(block.Text))}
+}
+
+func locateQuote(blocks []Block, selector Selector) Resolution {
+	locations := quoteLocations(blocks, selector.Exact, "", "")
+	if len(locations) > 1 && (selector.Prefix != "" || selector.Suffix != "") {
+		if contextual := quoteLocations(blocks, selector.Exact, selector.Prefix, selector.Suffix); len(contextual) > 0 {
+			locations = contextual
+		}
+	}
 	switch len(locations) {
 	case 0:
-		return Resolution{State: "lost"}
+		return Resolution{}
 	case 1:
-		location := locations[0]
-		state := "moved"
-		if location.Block.Index == anchor.Block.Index && sameHeadingPath(location.Block.HeadingPath, anchor.Block.HeadingPath) {
-			state = "active"
-		}
-		return Resolution{State: state, Location: &location}
+		return Resolution{State: "moved", Location: &locations[0]}
 	default:
 		return Resolution{State: "ambiguous", Candidates: locations}
 	}
+}
+
+func mostSimilarBlock(original Block, blocks []Block) *Block {
+	const similarityThreshold = 0.60
+	const margin = 0.15
+	var best *Block
+	var bestScore, secondScore float64
+	for index := range blocks {
+		block := &blocks[index]
+		if block.Type != original.Type {
+			continue
+		}
+		score := bigramDice(original.Text, block.Text)
+		if sameHeadingPath(original.HeadingPath, block.HeadingPath) {
+			score += margin
+		}
+		if score > bestScore {
+			best, bestScore, secondScore = block, score, bestScore
+		} else if score > secondScore {
+			secondScore = score
+		}
+	}
+	// A bonus and a margin of the same decimal value must compare equal.
+	const epsilon = 1e-9
+	if bestScore < similarityThreshold || bestScore-secondScore+epsilon < margin {
+		return nil
+	}
+	return best
+}
+
+func bigramDice(a, b string) float64 {
+	if a == b {
+		return 1
+	}
+	left, right := []rune(a), []rune(b)
+	if len(left) < 2 || len(right) < 2 {
+		return 0
+	}
+	counts := map[[2]rune]int{}
+	for index := 1; index < len(left); index++ {
+		counts[[2]rune{left[index-1], left[index]}]++
+	}
+	shared := 0
+	for index := 1; index < len(right); index++ {
+		pair := [2]rune{right[index-1], right[index]}
+		if counts[pair] > 0 {
+			counts[pair]--
+			shared++
+		}
+	}
+	return 2 * float64(shared) / float64(len(left)+len(right)-2)
 }

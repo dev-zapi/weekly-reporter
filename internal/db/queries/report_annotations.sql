@@ -49,8 +49,9 @@ WHERE id = ? AND annotation_id = ?;
 
 -- name: UpdateReportAnnotationThread :one
 UPDATE report_annotations
-SET status = ?, updated_at = ?, revision = revision + 1
-WHERE id = ?
+SET status = sqlc.arg('status'), anchor = COALESCE(sqlc.narg('anchor'), anchor),
+    updated_at = sqlc.arg('updated_at'), revision = revision + 1
+WHERE id = sqlc.arg('id')
 RETURNING *;
 
 -- name: DeleteReportAnnotation :exec
@@ -63,3 +64,9 @@ VALUES (?, ?);
 -- name: InsertReportAnnotationReplyReference :exec
 INSERT INTO report_annotation_reply_references (reply_id, referenced_event_id)
 VALUES (?, ?);
+
+-- name: ListReportAnnotationsForImpact :many
+SELECT * FROM report_annotations WHERE variant_id = ? ORDER BY number;
+
+-- name: GetReportAnnotationByID :one
+SELECT * FROM report_annotations WHERE variant_id = ? AND id = ?;
