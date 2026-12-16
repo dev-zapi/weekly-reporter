@@ -517,3 +517,55 @@ func TestFinalRevisionMigrationBackfillsOnlyExistingFinals(t *testing.T) {
 		}
 	}
 }
+
+func TestAnnotationThreadMigrationIndexesExistingCitations(t *testing.T) {
+	ctx := context.Background()
+	db := newDB(t)
+	full, err := migrate.DefaultCorpus()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var whens []int64
+	var tags []string
+	baselineSQL := make(map[string]string)
+	for _, entry := range full.Entries() {
+		if entry.Tag == "0044_report_annotation_threads" {
+			break
+		}
+		whens = append(whens, entry.When)
+		tags = append(tags, entry.Tag)
+		baselineSQL[entry.Tag] = string(entry.SQL)
+	}
+	baseline := testCorpus(t, whens, tags, baselineSQL)
+	if _, err := baseline.Migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`
+		INSERT INTO reports (id, title, content, week_start, week_end, created_at, updated_at)
+		VALUES (1, 'Legacy', 'Legacy final', '2026-07-12', '2026-07-17', 0, 0);
+		INSERT INTO report_annotation_counters (variant_id, report_id, last_number) VALUES (-1, 1, 1);
+		INSERT INTO report_annotations (variant_id, number, body, anchor, author, created_at, updated_at)
+		VALUES (-1, 1, ?, '{}', '{}', 0, 0);
+	`, "@0007 x@8 @9. \ufeff@10\u3000@7 @11\x00 @12 @0"); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := full.Migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	var ids *string
+	if err := db.QueryRow(`
+		SELECT group_concat(referenced_event_id, ',') FROM (
+			SELECT referenced_event_id FROM report_annotation_references ORDER BY referenced_event_id
+		)
+	`).Scan(&ids); err != nil {
+		t.Fatal(err)
+	}
+	if ids == nil {
+		t.Fatal("existing annotation citation index is empty")
+	}
+	if *ids != "7,10,12" {
+		t.Fatalf("indexed event IDs = %s, want 7,10,12", *ids)
+	}
+}

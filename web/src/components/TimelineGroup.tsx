@@ -42,6 +42,7 @@ export function TimelineGroup({
             key={event.id}
             event={event}
             commentReferrerCount={event.commentReferrerCount}
+            annotationReferrerCount={event.annotationReferrerCount}
             onEdit={onEdit}
             onDelete={onDelete}
             onReferenceClick={onReferenceClick}

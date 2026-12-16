@@ -225,3 +225,75 @@
     margin-top: 0;
   }
 }
+
+.thread,
+.replyForm {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0;
+  padding: 0;
+}
+
+.thread {
+  list-style: none;
+}
+
+.thread li {
+  border-top: 1px solid var(--line);
+  padding: 6px 0;
+}
+
+.thread li:focus,
+.card:focus {
+  outline: 2px solid var(--cobalt-dark);
+  outline-offset: 2px;
+}
+
+.attribution,
+.threadActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 8px;
+  align-items: baseline;
+}
+
+.attribution {
+  color: var(--secondary);
+  font-size: 11px;
+}
+
+.threadActions {
+  margin-top: 6px;
+}
+
+.threadButton {
+  color: var(--cobalt-dark);
+  cursor: pointer;
+  font-weight: 600;
+  padding: 2px 4px;
+  border-radius: 3px;
+}
+
+.threadButton[aria-pressed="true"] {
+  background: #e9f0fd;
+}
+
+.threadButton:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.replyForm label {
+  display: grid;
+  gap: 4px;
+}
+
+.replyForm textarea {
+  width: 100%;
+  padding: 4px;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  color: var(--ink);
+  resize: vertical;
+}

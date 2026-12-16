@@ -61,3 +61,55 @@ test('Create text and whole-block annotations, then find their highlights after 
     await request.delete(`/api/reports/${id}`)
   }
 })
+
+test('Reopen a thread from an event backlink and delete its reply', async ({ page, request }) => {
+  const event = await request.post('/api/events', {
+    data: { content: 'Rollout evidence', eventTime: new Date().toISOString() },
+  })
+  expect(event.status()).toBe(201)
+  const { id: eventID } = await event.json()
+  const report = await request.post('/api/reports', {
+    data: {
+      title: 'Annotation thread review',
+      weekStart: '2027-09-05T00:00:00.000Z',
+      weekEnd: '2027-09-10T00:00:00.000Z',
+    },
+  })
+  expect(report.status()).toBe(201)
+  const { report: { id: reportID } } = await report.json()
+  const annotations = `/api/reports/${reportID}/variants/leadership/annotations`
+  try {
+    expect((await request.put(`/api/reports/${reportID}/final`, {
+      data: { variant: 'leadership', content: '# Rollout' },
+    })).ok()).toBe(true)
+    expect((await request.post(annotations, {
+      data: { body: 'Check the results', anchor: { blockIndex: 0 } },
+    })).status()).toBe(201)
+
+    await page.goto(`/reports/${reportID}?audience=leadership`)
+    await page.getByRole('button', { name: 'Reply', exact: true }).click()
+    await page.getByRole('textbox', { name: 'Reply to A1' }).fill(`See @${eventID} for rollout evidence`)
+    await page.getByRole('button', { name: 'Post reply' }).click()
+    await expect(page.getByRole('button', { name: `@${eventID}`, exact: true })).toBeVisible()
+    await page.getByRole('button', { name: 'Resolve A1' }).click()
+    await expect(page.getByText('No open annotations.')).toBeVisible()
+
+    await page.goto('/')
+    await page.getByRole('button', { name: 'Cited by 1 annotation' }).click()
+    await page.getByRole('link', { name: /Leadership · A1 · Reply/ }).click()
+    await expect(page.getByRole('button', { name: 'Reopen A1' })).toBeVisible()
+    await expect(page.locator('[data-annotation-reply]:focus')).toContainText('rollout evidence')
+    await expect(page.getByText('Resolved', { exact: true }).last()).toBeVisible()
+    await page.getByRole('button', { name: 'Reopen A1' }).click()
+
+    await page.getByRole('button', { name: 'Open', exact: true }).click()
+    await expect(page.getByText('Reopened', { exact: true })).toBeVisible()
+    page.once('dialog', (dialog) => void dialog.accept())
+    await page.getByRole('button', { name: 'Delete reply' }).click()
+    await expect(page.getByRole('button', { name: `@${eventID}`, exact: true })).toHaveCount(0)
+    await expect(page.getByText('Reopened', { exact: true })).toBeVisible()
+  } finally {
+    await request.delete(`/api/reports/${reportID}`)
+    await request.delete(`/api/events/${eventID}`)
+  }
+})

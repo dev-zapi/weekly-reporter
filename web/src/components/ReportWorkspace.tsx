@@ -108,6 +108,10 @@ export function ReportWorkspace({
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
   const audienceParam = searchParams.get('audience')
+  const annotationParam = searchParams.get('annotation')
+  const citedAnnotation = annotationParam && /^A[1-9]\d*$/.test(annotationParam) ? annotationParam : undefined
+  const replyParam = searchParams.get('reply')
+  const citedReply = replyParam && /^[1-9]\d*$/.test(replyParam) ? replyParam : undefined
   const requestedAudience = isAudienceVariant(audienceParam) ? audienceParam : initialAudience
   const [bundle, setBundle] = useState<ReportBundle | null>(null)
   const [templates, setTemplates] = useState<TemplateOption[]>([])
@@ -118,7 +122,7 @@ export function ReportWorkspace({
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState<string | null>(null)
   const [editorKey, setEditorKey] = useState(0)
-  const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>(editable ? 'ai' : 'content')
+  const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>(editable && !citedAnnotation ? 'ai' : 'content')
   const [pane, setPane] = useState<ContentPane>('final')
   const [saveConflict, setSaveConflict] = useState<string | null>(null)
 
@@ -185,6 +189,8 @@ export function ReportWorkspace({
     setSearchParams((current) => {
       const nextParams = new URLSearchParams(current)
       nextParams.set('audience', nextVariant)
+      nextParams.delete('annotation')
+      nextParams.delete('reply')
       return nextParams
     }, { replace: true })
     setSaveConflict(null)
@@ -544,11 +550,13 @@ export function ReportWorkspace({
                       )}
                       <div className={styles.finalDocument}>
                         <AnnotatedFinal
-                          key={`${reportId}:${variant}:${currentVariant.finalRevision}`}
+                          key={`${reportId}:${variant}:${currentVariant.finalRevision}:${citedAnnotation ?? ''}:${citedReply ?? ''}`}
                           reportID={reportId}
                           audience={variant}
                           markdown={currentVariant.finalContent ?? ''}
                           bodyClassName={styles.documentBody}
+                          citedAnnotation={citedAnnotation}
+                          citedReply={citedReply}
                         />
                       </div>
                       {editable && (

@@ -578,6 +578,8 @@ func updateReportHandler(deps Deps) http.HandlerFunc {
 // auditRecordRequiredMessage 是 route.ts 里 409 的固定文案。
 const auditRecordRequiredMessage = "This report contains generation audit records for an accepted final version. Keep the report or archive its sessions first."
 
+var errAcceptedReportAuditRequired = errors.New(auditRecordRequiredMessage)
+
 func deleteReportHandler(deps Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		reportID, ok := parseReportID(r)
@@ -586,26 +588,16 @@ func deleteReportHandler(deps Deps) http.HandlerFunc {
 			return
 		}
 
-		_, err := deps.Queries.GetReportForReportRoutes(r.Context(), reportID)
-		if errors.Is(err, sql.ErrNoRows) {
-			respond.Error(w, http.StatusNotFound, "Report not found", "NOT_FOUND")
-			return
-		}
-		if err != nil {
-			respond.Error(w, http.StatusInternalServerError, "Failed to delete report", "DELETE_ERROR")
-			return
-		}
-
-		if _, err := deps.Queries.GetAcceptedGenerationProposalIDForReportRoutes(r.Context(), reportID); err == nil {
-			respond.Error(w, http.StatusConflict, auditRecordRequiredMessage, "AUDIT_RECORD_REQUIRED")
-			return
-		} else if !errors.Is(err, sql.ErrNoRows) {
-			respond.Error(w, http.StatusInternalServerError, "Failed to delete report", "DELETE_ERROR")
-			return
-		}
-
-		err = deps.Queries.InTx(r.Context(), func(tx *db.Queries) error {
+		err := deps.Queries.InImmediateTx(r.Context(), func(tx *db.Queries) error {
 			ctx := r.Context()
+			if _, err := tx.GetReportForReportRoutes(ctx, reportID); err != nil {
+				return err
+			}
+			if _, err := tx.GetAcceptedGenerationProposalIDForReportRoutes(ctx, reportID); err == nil {
+				return errAcceptedReportAuditRequired
+			} else if !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
 			if err := tx.DeleteGenerationProposalsByReportForReportRoutes(ctx, reportID); err != nil {
 				return err
 			}
@@ -638,7 +630,14 @@ func deleteReportHandler(deps Deps) http.HandlerFunc {
 			}
 			return tx.DeleteReportForReportRoutes(ctx, reportID)
 		})
-		if err != nil {
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			respond.Error(w, http.StatusNotFound, "Report not found", "NOT_FOUND")
+			return
+		case errors.Is(err, errAcceptedReportAuditRequired):
+			respond.Error(w, http.StatusConflict, err.Error(), "AUDIT_RECORD_REQUIRED")
+			return
+		case err != nil:
 			log.Printf("DELETE /api/reports/[id] error: %v", err)
 			respond.Error(w, http.StatusInternalServerError, "Failed to delete report", "DELETE_ERROR")
 			return

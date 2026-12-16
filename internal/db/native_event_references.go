@@ -128,3 +128,51 @@ func (q *Queries) ListCommentReferrers(ctx context.Context, referencedEventID in
 	}
 	return out, rows.Err()
 }
+
+type ReportAnnotationReferrerRow struct {
+	ReportID int64
+	Audience string
+	Number   int64
+	Title    string
+	ReplyID  *int64
+	Content  string
+}
+
+// ListReportAnnotationReferrers returns a backlink for each referring body or
+// reply. A legacy personal final uses a negative variant ID until regeneration.
+func (q *Queries) ListReportAnnotationReferrers(ctx context.Context, eventID int64) ([]ReportAnnotationReferrerRow, error) {
+	const query = `
+WITH citing_entries AS (
+    SELECT annotation_id, NULL AS reply_id, NULL AS reply_body
+    FROM report_annotation_references WHERE referenced_event_id = ?1
+    UNION ALL
+    SELECT entry.annotation_id, entry.id, entry.body
+    FROM report_annotation_reply_references AS ref
+    JOIN report_annotation_entries AS entry ON entry.id = ref.reply_id
+    WHERE ref.referenced_event_id = ?1
+)
+SELECT counters.report_id, COALESCE(variant.variant, 'personal'), annotation.number,
+       report.title, citing.reply_id, COALESCE(citing.reply_body, annotation.body)
+FROM citing_entries AS citing
+JOIN report_annotations AS annotation ON annotation.id = citing.annotation_id
+JOIN report_annotation_counters AS counters ON counters.variant_id = annotation.variant_id
+JOIN reports AS report ON report.id = counters.report_id
+LEFT JOIN report_variants AS variant ON variant.id = annotation.variant_id
+ORDER BY counters.report_id, annotation.variant_id, annotation.number, citing.reply_id
+`
+	rows, err := q.db.QueryContext(ctx, query, eventID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var result []ReportAnnotationReferrerRow
+	for rows.Next() {
+		var row ReportAnnotationReferrerRow
+		if err := rows.Scan(&row.ReportID, &row.Audience, &row.Number, &row.Title, &row.ReplyID, &row.Content); err != nil {
+			return nil, err
+		}
+		result = append(result, row)
+	}
+	return result, rows.Err()
+}

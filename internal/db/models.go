@@ -309,6 +309,25 @@ type ReportAnnotationCounter struct {
 	LastNumber int64 `json:"last_number"`
 }
 
+type ReportAnnotationEntry struct {
+	ID           int64   `json:"id"`
+	AnnotationID int64   `json:"annotation_id"`
+	Kind         string  `json:"kind"`
+	Body         *string `json:"body"`
+	Author       string  `json:"author"`
+	CreatedAt    int64   `json:"created_at"`
+}
+
+type ReportAnnotationReference struct {
+	AnnotationID      int64 `json:"annotation_id"`
+	ReferencedEventID int64 `json:"referenced_event_id"`
+}
+
+type ReportAnnotationReplyReference struct {
+	ReplyID           int64 `json:"reply_id"`
+	ReferencedEventID int64 `json:"referenced_event_id"`
+}
+
 type ReportEventSnapshot struct {
 	ID                 int64            `json:"id"`
 	ReportID           int64            `json:"report_id"`
