@@ -20,6 +20,7 @@ import (
 func mountAnnotationRoutes(r chi.Router, deps Deps) {
 	service := reportannotations.Service{Queries: deps.Queries}
 	prefix := "/reports/{id}/variants/{variant}/annotations"
+	r.Post(prefix+"/preview-impact", previewFinalImpactHandler(deps))
 	r.Get(prefix, func(w http.ResponseWriter, r *http.Request) {
 		reportID, ok := annotationReportID(w, r)
 		if !ok {
@@ -76,6 +77,29 @@ func mountAnnotationRoutes(r chi.Router, deps Deps) {
 	}))
 	r.Post(detail+"/resolve", withAnnotationScope(annotationStatusHandler(service.Resolve)))
 	r.Post(detail+"/reopen", withAnnotationScope(annotationStatusHandler(service.Reopen)))
+	r.Post(detail+"/re-anchor", withAnnotationScope(func(w http.ResponseWriter, r *http.Request, scope annotationScope) {
+		author, ok := annotationAuthor(w, r)
+		if !ok {
+			return
+		}
+		var request struct {
+			ExpectedRevision int64                     `json:"expectedRevision"`
+			Anchor           *reportannotations.Target `json:"anchor"`
+			Resolve          bool                      `json:"resolve"`
+			Reply            *string                   `json:"reply"`
+		}
+		if !decodeAnnotationBody(w, r, &request) {
+			return
+		}
+		action := reportannotations.ReanchorAction
+		if request.Resolve {
+			action = reportannotations.ResolveAndReanchorAction
+		}
+		result, err := service.Reanchor(r.Context(), scope.reportID, scope.audience, scope.number, reportannotations.Handling{
+			ExpectedRevision: request.ExpectedRevision, Anchor: request.Anchor, Action: action, Reply: request.Reply,
+		}, author)
+		writeAnnotationResponse(w, http.StatusOK, result, err)
+	}))
 	r.Delete(detail+"/replies/{replyId}", withAnnotationScope(func(w http.ResponseWriter, r *http.Request, scope annotationScope) {
 		value := chi.URLParam(r, "replyId")
 		replyID, err := strconv.ParseInt(value, 10, 64)
@@ -182,7 +206,8 @@ func writeAnnotationResponse(w http.ResponseWriter, status int, result any, err 
 	case err == nil:
 		respond.JSON(w, status, result)
 	case errors.Is(err, reportannotations.ErrInvalidAudience), errors.Is(err, reportannotations.ErrEmptyBody),
-		errors.Is(err, reportannotations.ErrEmptyReply), errors.Is(err, reportannotations.ErrInvalidRevision):
+		errors.Is(err, reportannotations.ErrEmptyReply), errors.Is(err, reportannotations.ErrInvalidRevision),
+		errors.Is(err, reportannotations.ErrInvalidHandling):
 		respond.Error(w, http.StatusBadRequest, err.Error(), "INVALID_INPUT")
 	case errors.Is(err, reportannotations.ErrInvalidAnchor):
 		respond.Error(w, http.StatusBadRequest, err.Error(), "INVALID_ANCHOR")

@@ -7,8 +7,11 @@ import (
 	"math"
 	"net/http"
 
+	"github.com/go-chi/chi/v5"
+
 	"github.com/dev-zapi/weekly-reporter/internal/api/jsjson"
 	"github.com/dev-zapi/weekly-reporter/internal/api/respond"
+	"github.com/dev-zapi/weekly-reporter/internal/reportannotations"
 	reportlib "github.com/dev-zapi/weekly-reporter/internal/reports"
 )
 
@@ -131,27 +134,78 @@ func saveFinalHandler(deps Deps) http.HandlerFunc {
 			AIStyleKey:             aiStyleKey,
 			UpdatedAt:              nowUnix(),
 		})
+		if writeFinalScopeError(w, err) {
+			return
+		}
 		switch {
-		case errors.Is(err, reportlib.ErrReportNotFound):
-			respond.Error(w, http.StatusNotFound, "Report not found", "NOT_FOUND")
-		case errors.Is(err, reportlib.ErrVariantNotFound):
-			respond.Error(w, http.StatusNotFound, "Report variant not found", "VARIANT_NOT_FOUND")
-		case errors.Is(err, reportlib.ErrSourceRevisionConflict):
-			respond.Error(w, http.StatusConflict, "The source draft has changed. Regenerate the final version from the latest draft.", "SOURCE_REVISION_CONFLICT")
-		case errors.Is(err, reportlib.ErrFinalRevisionConflict):
-			respond.Error(w, http.StatusConflict, "The final version has changed. Reload and review it before saving.", "FINAL_REVISION_CONFLICT")
 		case err != nil:
 			log.Printf("PUT /api/reports/[id]/final error: %v", err)
 			saveFinalFailure(w, err)
 		case result.LegacyReport != nil:
 			respond.JSON(w, http.StatusOK, struct {
 				reportlib.ReportJSON
-				FinalRevision int64 `json:"finalRevision"`
-			}{*result.LegacyReport, result.LegacyReport.LegacyFinalRevision})
+				FinalRevision    int64                    `json:"finalRevision"`
+				AnnotationImpact reportannotations.Impact `json:"annotationImpact"`
+			}{*result.LegacyReport, result.LegacyReport.LegacyFinalRevision, result.AnnotationImpact})
 		default:
-			respond.JSON(w, http.StatusOK, result.Variant)
+			respond.JSON(w, http.StatusOK, struct {
+				*reportlib.VariantJSON
+				AnnotationImpact reportannotations.Impact `json:"annotationImpact"`
+			}{result.Variant, result.AnnotationImpact})
 		}
 	}
+}
+
+func previewFinalImpactHandler(deps Deps) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		reportID, ok := annotationReportID(w, r)
+		if !ok {
+			return
+		}
+		var request struct {
+			Content               string `json:"content"`
+			SourceRevision        *int64 `json:"sourceRevision"`
+			ExpectedFinalRevision *int64 `json:"expectedFinalRevision"`
+		}
+		if !decodeAnnotationBody(w, r, &request) {
+			return
+		}
+		variant := chi.URLParam(r, "variant")
+		content := trimJS(request.Content)
+		if content == "" || (variant != "personal" && variant != "leadership") {
+			respond.Error(w, http.StatusBadRequest, "Final content and audience variant are required", "INVALID_INPUT")
+			return
+		}
+		for _, revision := range []*int64{request.SourceRevision, request.ExpectedFinalRevision} {
+			if revision != nil && (*revision < 0 || *revision > 1<<53-1) {
+				respond.Error(w, http.StatusBadRequest, "Revisions must be nonnegative integers", "INVALID_INPUT")
+				return
+			}
+		}
+		result, err := reportlib.PreviewFinalImpact(r.Context(), deps.Queries, reportlib.SaveFinalInput{
+			ReportID: reportID, Audience: variant, Content: content,
+			ExpectedSourceRevision: request.SourceRevision, ExpectedFinalRevision: request.ExpectedFinalRevision,
+		})
+		if !writeFinalScopeError(w, err) {
+			writeAnnotationResponse(w, http.StatusOK, result, err)
+		}
+	}
+}
+
+func writeFinalScopeError(w http.ResponseWriter, err error) bool {
+	switch {
+	case errors.Is(err, reportlib.ErrReportNotFound):
+		respond.Error(w, http.StatusNotFound, "Report not found", "NOT_FOUND")
+	case errors.Is(err, reportlib.ErrVariantNotFound):
+		respond.Error(w, http.StatusNotFound, "Report variant not found", "VARIANT_NOT_FOUND")
+	case errors.Is(err, reportlib.ErrSourceRevisionConflict):
+		respond.Error(w, http.StatusConflict, "The source draft has changed. Regenerate the final version from the latest draft.", "SOURCE_REVISION_CONFLICT")
+	case errors.Is(err, reportlib.ErrFinalRevisionConflict):
+		respond.Error(w, http.StatusConflict, "The final version has changed. Reload and review it before saving.", "FINAL_REVISION_CONFLICT")
+	default:
+		return false
+	}
+	return true
 }
 
 // Revisions travel as JSON numbers and must round-trip through JavaScript.

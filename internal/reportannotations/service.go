@@ -29,6 +29,7 @@ type Author struct {
 }
 
 type Annotation struct {
+	ID         int64      `json:"id"`
 	Number     string     `json:"number"`
 	Body       string     `json:"body"`
 	Anchor     Anchor     `json:"anchor"`
@@ -74,7 +75,7 @@ func readFinal(ctx context.Context, queries *db.Queries, reportID int64, audienc
 		}
 		return finalScope{variant.ID, BuildBlocks(*variant.FinalContent)}, nil
 	}
-	if len(variants) == 0 && audience == "personal" && Normalize(report.Content) != "" {
+	if audience == "personal" && (len(variants) == 0 || report.LegacyFinalRevision > 0) && Normalize(report.Content) != "" {
 		// Keep the legacy personal variant's synthetic identity until a real
 		// variant is materialized by source regeneration.
 		return finalScope{-reportID, BuildBlocks(report.Content)}, nil
@@ -191,6 +192,7 @@ func readThread(ctx context.Context, q *db.Queries, row db.ReportAnnotation, blo
 
 func toAnnotation(row db.ReportAnnotation, blocks []Block, entries []db.ReportAnnotationEntry) (Annotation, error) {
 	result := Annotation{
+		ID:        row.ID,
 		Number:    FormatNumber(row.Number),
 		Body:      row.Body,
 		Status:    row.Status,

@@ -27,6 +27,10 @@
 
 资源前缀为 `/api/reports/{id}/variants/{variant}/annotations`。查询及更新按周报、受众和批注号解析。提供 list、show、add、reply、resolve、reopen、re-anchor、delete-reply、delete 和 preview-impact。读动词输出原样 JSON，写动词保留 `✓` 反馈。两种删除使用 `PLAN:` 与 `--confirm`。改变状态或锚点、组合写入和删除校验批注 revision，独立回复可直接追加。`@id` 引用沿用计划项评论的双存储边界，系统条目不解析。
 
+`POST /api/reports/{id}/variants/{variant}/annotations/preview-impact` 接收候选 `content`，也可传 `sourceRevision` 和 `expectedFinalRevision`。响应的 `finalRevision` 是预览时读取的终版版本。预览与 `PUT /api/reports/{id}/final` 均返回 `annotationImpact`。`review` 列出新进入复核或候选位置发生变化的批注，`recovered` 列出自动找回或移动的批注。每项包含批注 `id`、`number`、`revision`、`status`、原 `anchor` 以及回找结果 `before` 和 `after`。
+
+`POST /api/reports/{id}/variants/{variant}/annotations/{number}/re-anchor` 接收 `expectedRevision` 和 `anchor`，也可在提交新锚点时传入 `resolve: true` 或随附 `reply`。按位置选取时同时提供 `blockIndex` 和 `blockId`，块内选区用 `start`、`end` 表示规范文本的 Unicode 码点偏移。源码引文可用 `exact`、`prefix`、`suffix` 表示。组合处理推进一次批注 revision，并返回包含操作记录的批注。
+
 Flow C 先展示完整候选终版、逐条处理计划和服务端只读影响预览，用户确认后调用既有 `wrp reports save-final`，传入评审时读取的终版 revision。遇到版本冲突时重新预览并确认。保存成功后按实际回执逐条回写获批动作。部分成功保留，超时先回读判断结果。实际回执中新出现的影响交给用户决定，改变动作或重锚目标要重新确认。
 
 ## 工作台、施工顺序与验收

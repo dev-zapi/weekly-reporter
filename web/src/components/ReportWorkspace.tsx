@@ -23,6 +23,8 @@ import { MilkdownEditor, type MilkdownEditorHandle } from '@/components/editor/M
 import { GenerationWorkspace } from '@/components/GenerationWorkspace'
 import { ReportReviewGate } from '@/components/report/ReportReviewGate'
 import { AnnotatedFinal } from '@/components/report/annotations/AnnotatedFinal'
+import { AnnotationImpactPreview } from '@/components/report/annotations/AnnotationImpactPreview'
+import type { AnnotationImpact } from '@/components/report/annotations/impact'
 import { WorkbenchLayout } from '@/components/WorkbenchLayout'
 import type { AudienceVariant, FinalStatus, Report, ReportVariant } from '@/lib/db/schema'
 import { EMPTY_SOURCE_DRAFT } from '@/lib/reports/source-draft'
@@ -125,6 +127,7 @@ export function ReportWorkspace({
   const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>(editable && !citedAnnotation ? 'ai' : 'content')
   const [pane, setPane] = useState<ContentPane>('final')
   const [saveConflict, setSaveConflict] = useState<string | null>(null)
+  const [impactReceipt, setImpactReceipt] = useState<{ audience: AudienceVariant; revision: number; impact: AnnotationImpact } | null>(null)
 
   const currentVariant = useMemo(
     () => bundle?.variants.find((item) => item.variant === variant) ?? null,
@@ -199,8 +202,9 @@ export function ReportWorkspace({
     setPane('final')
   }
 
-  function acceptGeneratedVariant(updated: ReportVariant) {
+  function acceptGeneratedVariant(updated: ReportVariant, impact?: AnnotationImpact) {
     setSaveConflict(null)
+    setImpactReceipt(impact ? { audience: updated.variant, revision: updated.finalRevision, impact } : null)
     setBundle((current) => current ? {
       ...current,
       variants: current.variants.map((item) => item.id === updated.id ? updated : item),
@@ -246,7 +250,7 @@ export function ReportWorkspace({
         finalStatus: 'current',
         finalRevision: updated.finalRevision,
         updatedAt: updated.updatedAt,
-      } : updated)
+      } : updated, updated.annotationImpact)
       toast.success('Final version saved')
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Save failed')
@@ -557,6 +561,8 @@ export function ReportWorkspace({
                           bodyClassName={styles.documentBody}
                           citedAnnotation={citedAnnotation}
                           citedReply={citedReply}
+                          impact={impactReceipt?.audience === variant && impactReceipt.revision === currentVariant.finalRevision
+                            ? impactReceipt.impact : undefined}
                         />
                       </div>
                       {editable && (
@@ -662,6 +668,14 @@ export function ReportWorkspace({
                       Save
                     </button>
                   </div>
+                  <AnnotationImpactPreview
+                    key={`${reportId}:${variant}:${sourceRevision}:${currentVariant.finalRevision}`}
+                    path={`/api/reports/${reportId}/variants/${variant}/annotations`}
+                    content={content}
+                    finalContent={currentVariant.finalContent ?? ''}
+                    sourceRevision={sourceRevision}
+                    finalRevision={currentVariant.finalRevision}
+                  />
                   <div className={styles.editorShell}>
                     <MilkdownEditor key={editorKey} editorRef={editorRef} value={content} onChange={setContent} />
                   </div>

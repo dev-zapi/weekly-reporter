@@ -102,6 +102,33 @@ func (q *Queries) GetReportAnnotation(ctx context.Context, arg GetReportAnnotati
 	return i, err
 }
 
+const getReportAnnotationByID = `-- name: GetReportAnnotationByID :one
+SELECT id, variant_id, number, body, anchor, status, revision, author, created_at, updated_at FROM report_annotations WHERE variant_id = ? AND id = ?
+`
+
+type GetReportAnnotationByIDParams struct {
+	VariantID int64 `json:"variant_id"`
+	ID        int64 `json:"id"`
+}
+
+func (q *Queries) GetReportAnnotationByID(ctx context.Context, arg GetReportAnnotationByIDParams) (ReportAnnotation, error) {
+	row := q.db.QueryRowContext(ctx, getReportAnnotationByID, arg.VariantID, arg.ID)
+	var i ReportAnnotation
+	err := row.Scan(
+		&i.ID,
+		&i.VariantID,
+		&i.Number,
+		&i.Body,
+		&i.Anchor,
+		&i.Status,
+		&i.Revision,
+		&i.Author,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getReportAnnotationEntry = `-- name: GetReportAnnotationEntry :one
 SELECT id, annotation_id, kind, body, author, created_at FROM report_annotation_entries
 WHERE id = ? AND annotation_id = ?
@@ -313,6 +340,44 @@ func (q *Queries) ListReportAnnotations(ctx context.Context, arg ListReportAnnot
 	return items, nil
 }
 
+const listReportAnnotationsForImpact = `-- name: ListReportAnnotationsForImpact :many
+SELECT id, variant_id, number, body, anchor, status, revision, author, created_at, updated_at FROM report_annotations WHERE variant_id = ? ORDER BY number
+`
+
+func (q *Queries) ListReportAnnotationsForImpact(ctx context.Context, variantID int64) ([]ReportAnnotation, error) {
+	rows, err := q.db.QueryContext(ctx, listReportAnnotationsForImpact, variantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ReportAnnotation{}
+	for rows.Next() {
+		var i ReportAnnotation
+		if err := rows.Scan(
+			&i.ID,
+			&i.VariantID,
+			&i.Number,
+			&i.Body,
+			&i.Anchor,
+			&i.Status,
+			&i.Revision,
+			&i.Author,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const transferReportAnnotationScope = `-- name: TransferReportAnnotationScope :exec
 UPDATE report_annotation_counters SET variant_id = ?1
 WHERE variant_id = ?2
@@ -330,19 +395,26 @@ func (q *Queries) TransferReportAnnotationScope(ctx context.Context, arg Transfe
 
 const updateReportAnnotationThread = `-- name: UpdateReportAnnotationThread :one
 UPDATE report_annotations
-SET status = ?, updated_at = ?, revision = revision + 1
-WHERE id = ?
+SET status = ?1, anchor = COALESCE(?2, anchor),
+    updated_at = ?3, revision = revision + 1
+WHERE id = ?4
 RETURNING id, variant_id, number, body, anchor, status, revision, author, created_at, updated_at
 `
 
 type UpdateReportAnnotationThreadParams struct {
-	Status    string `json:"status"`
-	UpdatedAt int64  `json:"updated_at"`
-	ID        int64  `json:"id"`
+	Status    string  `json:"status"`
+	Anchor    *string `json:"anchor"`
+	UpdatedAt int64   `json:"updated_at"`
+	ID        int64   `json:"id"`
 }
 
 func (q *Queries) UpdateReportAnnotationThread(ctx context.Context, arg UpdateReportAnnotationThreadParams) (ReportAnnotation, error) {
-	row := q.db.QueryRowContext(ctx, updateReportAnnotationThread, arg.Status, arg.UpdatedAt, arg.ID)
+	row := q.db.QueryRowContext(ctx, updateReportAnnotationThread,
+		arg.Status,
+		arg.Anchor,
+		arg.UpdatedAt,
+		arg.ID,
+	)
 	var i ReportAnnotation
 	err := row.Scan(
 		&i.ID,
