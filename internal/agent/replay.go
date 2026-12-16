@@ -163,14 +163,21 @@ func compactResourceReferences(raw json.RawMessage) json.RawMessage {
 			switch field {
 			case "data", "plan", "items", "item", "childItems", "inheritedChildGroups", "attachCandidates",
 				"sourcePeriod", "sources", "official", "user", "template", "styles", "style",
-				"reports", "variants", "tags", "events", "referrers", "commentReferrers", "annotationReferrers",
-				"comments", "annotations", "replies", "changes", "result", "nextCursor":
+				"report", "reports", "variants", "identity", "tags", "events", "referrers", "commentReferrers", "annotationReferrers",
+				"comments", "annotations", "replies", "changes", "result":
 				if projected := compactResourceReferences(value); projected != nil {
 					references[field] = projected
 				}
+			case "variant", "nextCursor":
+				if value[0] == '"' {
+					references[field] = value
+				} else if projected := compactResourceReferences(value); projected != nil {
+					references[field] = projected
+				}
 			case "id", "key", "number", "name", "branches", "aiStyle", "scope", "periodStart", "periodEnd",
-				"monthKey", "weekPeriodStart", "weekPeriodEnd", "eventTime", "isDefault", "audience", "variant",
-				"status", "state", "version", "operation", "before", "nextOffset", "nextAfter", "hasMore":
+				"monthKey", "weekStart", "weekEnd", "weekPeriodStart", "weekPeriodEnd", "eventTime", "isDefault",
+				"audience", "status", "finalStatus", "state", "version", "operation", "before", "page", "pageSize",
+				"total", "nextOffset", "nextAfter", "hasMore", "emptySourceDraft", "ok", "found", "isLegacy", "contentAvailable":
 				references[field] = value
 			default:
 				if strings.HasSuffix(field, "Id") || strings.HasSuffix(field, "Ids") ||

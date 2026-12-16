@@ -244,10 +244,8 @@ func (s *Service) ConfirmPendingChanges(ctx context.Context, sessionID int64, se
 		return nil, ErrInvalidPendingSelection
 	}
 	selection = slices.Clone(selection)
-	// The review lists newest changes first. Recheck each prerequisite
-	// after applying any earlier changes in that same order.
 	slices.SortFunc(selection, func(a, b PendingSelection) int {
-		return cmp.Compare(b.ID, a.ID)
+		return cmp.Compare(a.ID, b.ID)
 	})
 	for i, item := range selection {
 		if item.ID < 1 || item.ExpectedVersion == "" || (i > 0 && selection[i-1].ID == item.ID) {
@@ -257,7 +255,7 @@ func (s *Service) ConfirmPendingChanges(ctx context.Context, sessionID int64, se
 
 	receipts := make([]PendingChange, 0, len(selection))
 	err := s.queries.InImmediateTx(ctx, func(tx *db.Queries) error {
-		var writable bool
+		rows := make([]db.AgentPendingChange, 0, len(selection))
 		for _, item := range selection {
 			row, err := tx.GetSessionAgentPendingChange(ctx, db.GetSessionAgentPendingChangeParams{ID: item.ID, SessionID: sessionID})
 			if err != nil {
@@ -269,6 +267,12 @@ func (s *Service) ConfirmPendingChanges(ctx context.Context, sessionID int64, se
 			if row.Operation == syncOperation {
 				return ErrSeparateSyncConfirmation
 			}
+			rows = append(rows, row)
+		}
+		// The review lists newest changes first. Recheck each prerequisite
+		// after applying any earlier changes in that same order.
+		var writable bool
+		for _, row := range slices.Backward(rows) {
 			if row.Status == "confirmed" {
 				receipts = append(receipts, pendingChangeFromRow(row))
 				continue
