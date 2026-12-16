@@ -153,3 +153,77 @@ func TestAgentPlanOperationsReusePeriodsDeferralAndCommentOwnership(t *testing.T
 		t.Fatalf("deletion left a comment backlink: %s", references.Body)
 	}
 }
+
+func TestAgentPlanDeletionRechecksNewFulfillmentBeforeRemovingLinks(t *testing.T) {
+	var itemID int64
+	router := appendTestRouter(t, func(_ context.Context, request aiclient.StepRequest, _ func(aiclient.Event) error) (*aiclient.StepResult, error) {
+		if len(request.FunctionOutputs) != 0 {
+			return &aiclient.StepResult{}, nil
+		}
+		return &aiclient.StepResult{ToolCalls: []aiclient.StepToolCall{{
+			ID: "delete-plan", Name: "plans", Input: fmt.Sprintf(
+				`{"operation":"delete","params":{"id":%d},"reason":"Remove the obsolete item."}`, itemID),
+		}}}, nil
+	})
+	itemID = responseID(t, agentRequest(t, router, http.MethodPost, "/api/plan-items",
+		`{"scope":"month","month":"2026-12-01T00:00:00Z","text":"Prepare beta"}`, http.StatusCreated))
+	path := createAgentSession(t, router)
+	agentRequest(t, router, http.MethodPost, path+"/turns", agentSubmission("Remove the obsolete item.", 0, "before-evidence"), http.StatusOK)
+	before := readPendingChanges(t, router, path)
+	if len(before) != 1 || !strings.Contains(string(before[0].Diff), "Prepare beta") {
+		t.Fatalf("expected a reviewable delete: %+v", before)
+	}
+	eventID := responseID(t, agentRequest(t, router, http.MethodPost, "/api/events",
+		fmt.Sprintf(`{"content":"Finished beta rollout %%%d"}`, itemID), http.StatusCreated))
+	agentRequest(t, router, http.MethodPost, path+"/pending-changes/confirm", pendingSelection(before), http.StatusConflict)
+
+	agentRequest(t, router, http.MethodPost, path+"/turns", agentSubmission("Review the deletion again.", 1, "after-evidence"), http.StatusOK)
+	after := readPendingChanges(t, router, path)
+	if len(after) != 2 || !strings.Contains(string(after[0].Diff), "Fulfillment event link") {
+		t.Fatalf("the new preview omitted affected evidence: %+v", after)
+	}
+	agentRequest(t, router, http.MethodPost, path+"/pending-changes/confirm", pendingSelection(after[:1]), http.StatusOK)
+	agentRequest(t, router, http.MethodGet, fmt.Sprintf("/api/plan-items/%d", itemID), "", http.StatusNotFound)
+	event := agentRequest(t, router, http.MethodGet, fmt.Sprintf("/api/events/%d", eventID), "", http.StatusOK)
+	if !strings.Contains(event.Body.String(), "Finished beta rollout") {
+		t.Fatalf("deletion removed the underlying event: %s", event.Body)
+	}
+}
+
+func TestAgentProposesCommentBasedOnRetrievedEvidence(t *testing.T) {
+	var itemID, eventID int64
+	router := appendTestRouter(t, func(_ context.Context, request aiclient.StepRequest, _ func(aiclient.Event) error) (*aiclient.StepResult, error) {
+		if len(request.FunctionOutputs) == 0 {
+			return &aiclient.StepResult{ToolCalls: []aiclient.StepToolCall{{
+				ID: "read-event", Name: "events", Input: fmt.Sprintf(`{"operation":"get","params":{"id":%d}}`, eventID),
+			}}}, nil
+		}
+		if request.FunctionOutputs[0].CallID == "read-event" {
+			return &aiclient.StepResult{ToolCalls: []aiclient.StepToolCall{{
+				ID: "append-note", Name: "plan_comments", Input: fmt.Sprintf(
+					`{"operation":"add","params":{"id":%d,"content":"QA signed off."},"reason":"Summarize timeline evidence."}`, itemID),
+			}}}, nil
+		}
+		return &aiclient.StepResult{}, nil
+	})
+	itemID = responseID(t, agentRequest(t, router, http.MethodPost, "/api/plan-items",
+		`{"scope":"month","month":"2026-12-01T00:00:00Z","text":"Release beta"}`, http.StatusCreated))
+	eventID = responseID(t, agentRequest(t, router, http.MethodPost, "/api/events", `{"content":"QA signed off."}`, http.StatusCreated))
+	path := createAgentSession(t, router)
+	commentPath := fmt.Sprintf("/api/plan-items/%d/comments", itemID)
+	agentRequest(t, router, http.MethodPost, path+"/turns",
+		agentSubmission("Summarize the timeline evidence as a note.", 0, "note-from-evidence"), http.StatusOK)
+	before := agentRequest(t, router, http.MethodGet, commentPath, "", http.StatusOK)
+	if !strings.Contains(before.Body.String(), `"commentCount":0`) {
+		t.Fatalf("retrieved evidence was appended before review: %s", before.Body)
+	}
+	proposed := readPendingChanges(t, router, path)
+	if len(proposed) != 1 || !strings.Contains(string(proposed[0].Diff), "QA signed off.") {
+		t.Fatalf("expected a reviewable comment: %+v", proposed)
+	}
+	agentRequest(t, router, http.MethodPost, path+"/pending-changes/confirm", pendingSelection(proposed), http.StatusOK)
+	after := agentRequest(t, router, http.MethodGet, commentPath, "", http.StatusOK)
+	if !strings.Contains(after.Body.String(), `"commentCount":1`) || !strings.Contains(after.Body.String(), "System Agent") {
+		t.Fatalf("expected one approved Agent comment with server attribution: %s", after.Body)
+	}
+}

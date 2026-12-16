@@ -352,7 +352,7 @@ func planAppendFromMessage(message string, params any) bool {
 		return text != "" && strings.Contains(message, text)
 	}
 	containsID := func(id string) bool {
-		return regexp.MustCompile(`(^|[^0-9])` + id + `([^0-9]|$)`).MatchString(message)
+		return regexp.MustCompile(`(?i)(^|[^[:alnum:]])(?:#|%|(?:item|plan|id)[[:space:]#]+)` + id + `([^0-9]|$)`).MatchString(message)
 	}
 	switch params := params.(type) {
 	case planCommentAddParams:

@@ -12,15 +12,6 @@ import (
 	"github.com/dev-zapi/weekly-reporter/internal/db"
 )
 
-func init() {
-	pendingOperations[planCreateOperation] = planPending(previewPlanCreate, applyPlanCreate)
-	pendingOperations["plans.update"] = planPending(previewPlanUpdate, applyPlanUpdate)
-	pendingOperations["plans.delete"] = planPending(previewPlanDelete, applyPlanDelete)
-	pendingOperations["plans.defer"] = planPending(previewPlanDefer, applyPlanDefer)
-	pendingOperations[planCommentAddOperation] = planPending(previewPlanCommentAdd, applyPlanCommentAdd)
-	pendingOperations["plan_comments.delete"] = planPending(previewPlanCommentDelete, applyPlanCommentDelete)
-}
-
 func planPending[T any](
 	preview func(context.Context, *db.Queries, T) (pendingPreview, error),
 	apply func(context.Context, *db.Queries, T, int64) (any, error),
