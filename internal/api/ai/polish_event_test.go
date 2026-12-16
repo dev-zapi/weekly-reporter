@@ -3,6 +3,8 @@ package ai_test
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -12,7 +14,7 @@ import (
 // 与 vitest 的差异只在打桩层级：TS 侧 mock 掉 polishEvent / getAIStyle，这里让
 // 真实代码走完整链路（风格查库 → aiclient 发 HTTP → 解析），provider 一侧用
 // httptest 的 mock 响应代替。这样断言的是可观测契约（状态码、body 形状、
-// 提示词与温度是否按风格送到 provider），而不是内部调用。
+// 风格提示词与共享模型温度是否送到 provider），而不是内部调用。
 
 type polishResponse struct {
 	PolishedContent string `json:"polishedContent"`
@@ -98,6 +100,16 @@ func TestPolishEventUsesStyleFromTemplate(t *testing.T) {
 	h := setupPolish(t)
 	h.seedTemplate(1, "technical")
 
+	configure := httptest.NewRequest(http.MethodPut, "/api/settings/ai", strings.NewReader(
+		`{"protocol":"openai","apiUrl":"`+h.mock.url()+`","model":"mock-model","temperature":0}`))
+	configure.Header.Set("Content-Type", "application/json")
+	configure.Header.Set("Authorization", "Bearer "+testPassword)
+	response := httptest.NewRecorder()
+	h.router.ServeHTTP(response, configure)
+	if response.Code != http.StatusOK {
+		t.Fatalf("save shared model: %d, body %s", response.Code, response.Body.String())
+	}
+
 	rec := h.do("/api/ai/polish-event", `{"eventContent":"Test content","templateId":1}`, testPassword)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
@@ -117,8 +129,8 @@ func TestPolishEventUsesStyleFromTemplate(t *testing.T) {
 	if prompt != "技术研发提示词\n\n请润色以下内容。保持原意不变，仅优化表达方式、补充数据感、调整句式。直接返回润色后文本，不要添加任何解释。\n内容中的 @数字（如 @7008）是对另一事件的引用，必须原样保留，不改写、不展开、不删除。\n\nTest content" {
 		t.Fatalf("prompt = %q", prompt)
 	}
-	if temperature, sent := request.Body["temperature"]; sent {
-		t.Fatalf("legacy style temperature was sent: %v", temperature)
+	if temperature := request.Body["temperature"]; temperature != float64(0) {
+		t.Fatalf("temperature = %v, want the model's explicit zero", temperature)
 	}
 }
 

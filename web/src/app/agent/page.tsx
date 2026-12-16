@@ -9,9 +9,10 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
+import { loadModelPreferences, modelPreferencesChanged, reasoningEffortLabels, type ModelPreferences, type ReasoningEffort } from '@/lib/model-parameters'
 import {
   readTurnStream, sessionJSON, SessionRequestError, sessionResponse,
-  type History, type ReadReceipt, type Session, type SessionEdit, type SessionPage, type StreamEvent, type Submission, type Turn,
+  type History, type ReadReceipt, type Session, type SessionEdit, type SessionPage, type StreamEvent, type Submission, type Turn, type TurnModelParameters,
 } from './api'
 import styles from './workspace.module.css'
 
@@ -137,6 +138,9 @@ export default function AgentWorkspace() {
 
 type LiveTurn = {
   id?: number
+  model?: string
+  protocol?: string
+  modelParameters?: TurnModelParameters
   message: string
   texts: string[]
   receipts: ReadReceipt[]
@@ -150,6 +154,9 @@ function Conversation({ path, onSession, onDelete }: {
 }) {
   const [history, setHistory] = useState<History | null>(null)
   const [draft, setDraft] = useState('')
+  const [preferences, setPreferences] = useState<ModelPreferences>()
+  const [reasoningEffort, setReasoningEffort] = useState<ReasoningEffort | 'auto'>('auto')
+  const enabledEfforts = preferences?.enabledEfforts ?? []
   const [live, setLive] = useState<LiveTurn | null>(null)
   const [error, setError] = useState('')
   const [stopping, setStopping] = useState(false)
@@ -195,6 +202,33 @@ function Conversation({ path, onSession, onDelete }: {
       controller.current?.abort()
     }
   }, [path, receiveHistory])
+
+  useEffect(() => {
+    let request: AbortController | undefined
+    function refresh() {
+      request?.abort()
+      const next = new AbortController()
+      request = next
+      void loadModelPreferences(next.signal).then(({ current }) => {
+        if (next.signal.aborted) return
+        setPreferences(current)
+        setReasoningEffort((effort) => effort !== 'auto' && current?.enabledEfforts?.includes(effort) ? effort : 'auto')
+      }).catch(() => {
+        if (!next.signal.aborted) {
+          setPreferences(undefined)
+          setReasoningEffort('auto')
+        }
+      })
+    }
+    refresh()
+    window.addEventListener('focus', refresh)
+    window.addEventListener(modelPreferencesChanged, refresh)
+    return () => {
+      request?.abort()
+      window.removeEventListener('focus', refresh)
+      window.removeEventListener(modelPreferencesChanged, refresh)
+    }
+  }, [])
 
   useEffect(() => {
     if (live || !activeTurnId) return
@@ -247,8 +281,10 @@ function Conversation({ path, onSession, onDelete }: {
     if (!history || history.session.archived || !message || running || managing || submitting.current) return
     const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone
     const retry = pending.current
-    const submission: Submission = retry?.message === message && retry.timeZone === timeZone ? retry : {
-      message, timeZone, expectedSessionVersion: history.session.version, clientSubmissionId: crypto.getRandomValues(new Uint32Array(4)).join('-'),
+    const requestedEffort = reasoningEffort === 'auto' ? undefined : reasoningEffort
+    const submission: Submission = retry?.message === message && retry.timeZone === timeZone && retry.reasoningEffort === requestedEffort ? retry : {
+      message, timeZone, reasoningEffort: requestedEffort,
+      expectedSessionVersion: history.session.version, clientSubmissionId: crypto.getRandomValues(new Uint32Array(4)).join('-'),
     }
     pending.current = submission
     submitting.current = true
@@ -263,7 +299,10 @@ function Conversation({ path, onSession, onDelete }: {
       setDraft('')
     }
     const onEvent = (event: StreamEvent) => {
-      if (event.type === 'start') acknowledge()
+      if (event.type === 'start') {
+        acknowledge()
+        if (event.modelParameters?.effortFallback) window.dispatchEvent(new Event(modelPreferencesChanged))
+      }
       setLive((turn) => turn && updateLiveTurn(turn, event))
     }
 
@@ -278,7 +317,8 @@ function Conversation({ path, onSession, onDelete }: {
       if (response.headers.get('content-type')?.startsWith('application/x-ndjson')) {
         await readTurnStream(response, onEvent)
       } else {
-        await response.json()
+        const turn: Turn = await response.json()
+        if (turn.modelParameters?.effortFallback) window.dispatchEvent(new Event(modelPreferencesChanged))
         acknowledge()
       }
     } catch (cause) {
@@ -288,7 +328,11 @@ function Conversation({ path, onSession, onDelete }: {
       if (!request.signal.aborted) {
         try {
           const result = await loadHistory(request.signal)
-          if (result.turns.some((turn) => turn.clientSubmissionId === submission.clientSubmissionId)) acknowledge()
+          const savedTurn = result.turns.find((turn) => turn.clientSubmissionId === submission.clientSubmissionId)
+          if (savedTurn) {
+            acknowledge()
+            if (savedTurn.modelParameters?.effortFallback) window.dispatchEvent(new Event(modelPreferencesChanged))
+          }
         } catch (cause) {
           if (!request.signal.aborted) setError(errorMessage(cause))
         }
@@ -383,6 +427,7 @@ function Conversation({ path, onSession, onDelete }: {
           {savedTurns.map((turn) => (
             <article key={turn.id} className={styles.turn}>
               <Message speaker="You" text={turn.message} />
+              <TurnModel model={turn.model} protocol={turn.protocol} parameters={turn.modelParameters} />
               {turn.steps.map((step, index) => step.text && <Message key={index} speaker="Agent" text={step.text} />)}
               {turn.status === 'aborted' && !turn.error && <p className={styles.status}>Turn stopped.</p>}
               {turn.error && <p className={styles.status}>{turn.error}</p>}
@@ -391,6 +436,7 @@ function Conversation({ path, onSession, onDelete }: {
           {live && (
             <article className={styles.turn}>
               <Message speaker="You" text={live.message} />
+              {live.model && <TurnModel model={live.model} protocol={live.protocol} parameters={live.modelParameters} />}
               {live.texts.map((text, index) => text && <Message key={index} speaker="Agent" text={text} />)}
             </article>
           )}
@@ -402,6 +448,16 @@ function Conversation({ path, onSession, onDelete }: {
           <Textarea id="agent-message" value={draft} onChange={(event) => setDraft(event.target.value)}
             placeholder="What did I work on yesterday?" disabled={running || !history} rows={3} />
           <div className={styles.composerActions}>
+            {enabledEfforts.length > 0 && (
+              <div className={styles.reasoningPicker}>
+                <label htmlFor="agent-reasoning">Reasoning effort</label>
+                <select id="agent-reasoning" value={reasoningEffort} disabled={running || managing || !history}
+                  onChange={(event) => setReasoningEffort(event.currentTarget.value as ReasoningEffort | 'auto')}>
+                  <option value="auto">Automatic</option>
+                  {enabledEfforts.map((effort) => <option key={effort} value={effort}>{reasoningEffortLabels[effort]}</option>)}
+                </select>
+              </div>
+            )}
             {running ? (
               <Button type="button" variant="outline" onClick={() => void stop()} disabled={!activeTurnId || stopping}>
                 <Square aria-hidden="true" />Stop
@@ -456,7 +512,7 @@ function Conversation({ path, onSession, onDelete }: {
 function updateLiveTurn(turn: LiveTurn, event: StreamEvent): LiveTurn {
   switch (event.type) {
     case 'start':
-      return { ...turn, id: event.turnId }
+      return { ...turn, id: event.turnId, model: event.model, protocol: event.protocol, modelParameters: event.modelParameters }
     case 'working':
       return { ...turn, texts: [...turn.texts, ''], activity: event.label }
     case 'text-delta': {
@@ -474,6 +530,25 @@ function updateLiveTurn(turn: LiveTurn, event: StreamEvent): LiveTurn {
     default:
       return turn
   }
+}
+
+function TurnModel({ model, protocol, parameters }: { model: string; protocol?: string; parameters?: TurnModelParameters }) {
+  return (
+    <div className={styles.turnModel}>
+      <span>{model}{parameters?.providerHost ? ` · ${parameters.providerHost}` : protocol ? ` · ${protocol}` : ''}</span>
+      {parameters && (
+        <>
+          <span>Reasoning {reasoningEffortLabels[parameters.reasoningEffort ?? 'auto']}</span>
+          <span>Temperature {parameters.temperature ?? 'provider default'}</span>
+        </>
+      )}
+      {parameters?.effortFallback && parameters.requestedReasoningEffort && (
+        <p role="status">
+          {reasoningEffortLabels[parameters.requestedReasoningEffort]} reasoning is unavailable for the current model. This turn used Automatic.
+        </p>
+      )}
+    </div>
+  )
 }
 
 function Message({ speaker, text }: { speaker: 'You' | 'Agent'; text: string }) {

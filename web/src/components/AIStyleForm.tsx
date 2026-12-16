@@ -41,14 +41,6 @@ export function AIStyleForm({ style, isNew, onSave }: {
   const blocker = useBlocker(() => dirty && !saving && !allowNavigation.current)
 
   useEffect(() => {
-    if (!dirty) {
-      clearAIStyleDraft(draftKey)
-      return
-    }
-    setDraftStorageAvailable(writeAIStyleDraft(draftKey, form))
-  }, [dirty, draftKey, form])
-
-  useEffect(() => {
     function beforeUnload(event: BeforeUnloadEvent) {
       if (!dirty || allowNavigation.current) return
       event.preventDefault()
@@ -58,7 +50,13 @@ export function AIStyleForm({ style, isNew, onSave }: {
   }, [dirty])
 
   function update(patch: Partial<StyleFormData>) {
-    setForm((current) => ({ ...current, ...patch }))
+    const next = { ...form, ...patch }
+    setForm(next)
+    if (JSON.stringify(next) === JSON.stringify(baseline)) {
+      clearAIStyleDraft(draftKey)
+    } else {
+      setDraftStorageAvailable(writeAIStyleDraft(draftKey, next))
+    }
   }
 
   function discardDraft() {
@@ -210,22 +208,6 @@ export function AIStyleForm({ style, isNew, onSave }: {
               onCheckedChange={(checked) => update({ isDefault: checked === true })}
             />
             <Label htmlFor="ai-style-default">Set as default style</Label>
-          </div>
-          <div className={libraryStyles.field}>
-            <Label htmlFor="ai-style-temperature" className={libraryStyles.fieldLabel}>
-              Temperature ({form.temperature.toFixed(1)})
-            </Label>
-            <input
-              id="ai-style-temperature"
-              type="range"
-              min="0"
-              max="2"
-              step="0.1"
-              value={form.temperature}
-              onChange={(event) => update({ temperature: Number.parseFloat(event.target.value) })}
-              className={libraryStyles.range}
-            />
-            <span className={styles.fieldHint}>Lower is more deterministic; higher allows more variation.</span>
           </div>
           <div className={libraryStyles.field}>
             <span className={libraryStyles.fieldLabel}>Detail level</span>

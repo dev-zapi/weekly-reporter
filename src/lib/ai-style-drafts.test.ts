@@ -23,7 +23,6 @@ describe('AI style local drafts', () => {
       ...emptyStyleForm('technical'),
       label: '技术研发',
       systemPrompt: '第一行\n\n第二行 # 保留原文',
-      temperature: 1.4,
       detailLevel: 'high',
       resultOriented: 'low',
       isDefault: true,
@@ -39,10 +38,11 @@ describe('AI style local drafts', () => {
     expect(parseAIStyleDraft('{')).toBeNull()
     expect(parseAIStyleDraft(JSON.stringify({ version: 2, form: emptyStyleForm() }))).toBeNull()
     expect(parseAIStyleDraft(JSON.stringify({ version: 1, form: { key: 'missing-fields' } }))).toBeNull()
-    expect(parseAIStyleDraft(JSON.stringify({
-      version: 1,
-      form: { ...emptyStyleForm(), temperature: 3 },
-    }))).toBeNull()
+  })
+
+  it('restores writing requirements from drafts saved with a legacy temperature', () => {
+    const form = { ...emptyStyleForm('technical'), label: 'Technical', systemPrompt: 'Describe engineering risks.' }
+    expect(parseAIStyleDraft(JSON.stringify({ version: 1, form: { ...form, temperature: 1.2 } }))).toEqual(form)
   })
 
   it('keeps invalid in-progress keys and empty required fields recoverable', () => {

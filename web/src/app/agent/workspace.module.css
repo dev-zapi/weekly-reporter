@@ -226,3 +226,36 @@
 @media (max-width: 960px) {
   .reads { margin-top: 1rem; }
 }
+
+.reasoningPicker,
+.turnModel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .375rem .75rem;
+}
+
+.reasoningPicker {
+  margin-inline-end: auto;
+}
+
+.reasoningPicker select {
+  border: 1px solid var(--wr-line);
+  border-radius: .375rem;
+  background: var(--wr-paper);
+  color: var(--wr-ink);
+  padding: .25rem .5rem;
+  font-size: .8125rem;
+}
+
+.turnModel {
+  padding-inline: 1rem;
+  color: var(--wr-secondary);
+  font-size: .8125rem;
+  overflow-wrap: anywhere;
+}
+
+.turnModel p {
+  flex-basis: 100%;
+  margin: 0;
+}

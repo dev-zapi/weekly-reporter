@@ -17,6 +17,7 @@ export type ScriptedStep =
     text?: string
     toolCalls?: ScriptedToolCall[]
     requiredToolOutput?: string[]
+    parameters?: { reasoning_effort?: string | null; temperature?: number | null }
     waitForCancel?: boolean
   }
   | {
@@ -41,6 +42,9 @@ interface OpenAIMessage {
 }
 
 interface OpenAIRequest {
+  model?: string
+  reasoning_effort?: string
+  temperature?: number
   messages?: OpenAIMessage[]
   stream?: boolean
 }
@@ -98,6 +102,13 @@ function scriptedStep(input: OpenAIRequest): ScriptedStep | null {
       }
     }
   }
+  if (step.kind === 'stream' && step.parameters) {
+    for (const key of ['reasoning_effort', 'temperature'] as const) {
+      if (key in step.parameters && (input[key] ?? null) !== step.parameters[key]) {
+        throw new Error(`Scripted AI did not receive expected ${key} at step ${stepIndex + 1}`)
+      }
+    }
+  }
   return step
 }
 
@@ -138,9 +149,16 @@ export async function startScriptedAI(port = 0): Promise<ScriptedAI> {
     if (!input.stream && request.url?.includes('/slow-score/')) {
       await new Promise((resolve) => setTimeout(resolve, 500))
     }
+    const verification = input.model === 'e2e-verified-effort' && input.messages?.length === 1 &&
+      messageText(input.messages[0]) === 'Reply with only OK.'
+    if (verification && input.reasoning_effort !== 'medium') {
+      response.writeHead(400, { 'content-type': 'application/json' })
+      response.end(JSON.stringify({ error: { message: 'Invalid reasoning_effort', type: 'invalid_request_error' } }))
+      return
+    }
     let step: ScriptedStep
     try {
-      step = scriptedStep(input) ?? defaultStep
+      step = verification ? { kind: 'stream', text: 'OK' } : scriptedStep(input) ?? defaultStep
     } catch (error) {
       response.writeHead(400, { 'content-type': 'application/json' })
       response.end(JSON.stringify({ error: { message: error instanceof Error ? error.message : String(error), type: 'invalid_request_error' } }))
