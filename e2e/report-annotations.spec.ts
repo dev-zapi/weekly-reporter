@@ -51,9 +51,22 @@ test('Create text and whole-block annotations, then find their highlights after 
     await page.setViewportSize({ width: 390, height: 844 })
     await final.getByRole('heading', { name: 'Outcome' }).click()
     await page.getByRole('button', { name: 'Annotate block' }).click()
-    await page.getByRole('textbox', { name: 'Annotation' }).fill('Leadership note')
-    await page.getByRole('button', { name: 'Add annotation', exact: true }).click()
+    const composer = page.getByRole('textbox', { name: 'Annotation' })
+    await composer.fill('Leadership note')
     const review = page.getByRole('button', { name: 'Review annotations' })
+    let completeAnnotation: () => void = () => {}
+    const allowResponse = new Promise<void>((resolve) => { completeAnnotation = resolve })
+    await page.route(`**/api/reports/${id}/variants/leadership/annotations`, async (route) => {
+      if (route.request().method() === 'POST') await allowResponse
+      await route.continue()
+    })
+    try {
+      await page.getByRole('button', { name: 'Add annotation', exact: true }).click()
+      await expect(review).toBeDisabled()
+    } finally {
+      completeAnnotation()
+    }
+    await expect(composer).toHaveCount(0)
     await review.click()
     await expect(page.getByRole('button', { name: 'Locate A1' })).toBeVisible()
     await page.reload()

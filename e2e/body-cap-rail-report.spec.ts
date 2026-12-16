@@ -179,20 +179,29 @@ test('editing a final after another save requires reviewing the latest version',
     await openContent(page, reportId, true)
     await page.getByRole('tab', { name: 'Edit final' }).click()
     const editor = page.locator('[contenteditable="true"]')
+    const save = page.getByRole('button', { name: 'Save', exact: true })
+    const preview = page.getByRole('region', { name: 'Annotation impact preview' })
     await editor.fill('My reviewed edit')
+    await expect(preview.getByText('No anchor changes.')).toBeVisible()
+    await expect(save).toBeEnabled()
 
     const otherSave = await request.put(`/api/reports/${reportId}/final`, {
       data: { variant: 'personal', content: 'Final saved in another client' },
     })
     expect(otherSave.ok()).toBe(true)
 
-    await page.getByRole('button', { name: 'Save', exact: true }).click()
+    const saveConflict = page.waitForResponse((response) =>
+      response.url().endsWith(`/api/reports/${reportId}/final`) && response.request().method() === 'PUT',
+    )
+    await save.click()
+    expect((await saveConflict).status()).toBe(409)
     await expect(page.getByText('The final version changed. Review the latest version before saving again.')).toBeVisible()
     await expect(page.getByTestId('final-report-body')).toHaveText('Final saved in another client')
 
     await page.getByRole('tab', { name: 'Edit final' }).click()
     await expect(editor).toHaveText('My reviewed edit')
-    await page.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(preview.getByText('No anchor changes.')).toBeVisible()
+    await save.click()
     await expect(page.getByTestId('final-report-body')).toHaveText('My reviewed edit')
 
     const response = await request.get(`/api/reports/${reportId}`)
@@ -200,6 +209,35 @@ test('editing a final after another save requires reviewing the latest version',
       expect.objectContaining({ variant: 'personal', finalRevision: 3 }),
       expect.objectContaining({ variant: 'leadership', finalRevision: 0 }),
     ]))
+  } finally {
+    await request.delete(`/api/reports/${reportId}`)
+  }
+})
+
+test('a stale final preview asks for a reload before allowing Save', async ({ page, request }) => {
+  const reportId = await seedReport(request)
+  try {
+    await openContent(page, reportId, true)
+    await page.getByRole('tab', { name: 'Edit final' }).click()
+    const otherSave = await request.put(`/api/reports/${reportId}/final`, {
+      data: { variant: 'personal', content: 'Final saved before the preview' },
+    })
+    expect(otherSave.ok()).toBe(true)
+
+    const editor = page.locator('[contenteditable="true"]')
+    const save = page.getByRole('button', { name: 'Save', exact: true })
+    await editor.fill('My unpreviewed edit')
+    const reload = page.getByRole('button', { name: 'Reload latest report' })
+    await expect(reload).toBeVisible()
+    await expect(save).toBeDisabled()
+    await reload.click()
+    await expect(page.getByTestId('final-report-body')).toHaveText('Final saved before the preview')
+
+    await page.getByRole('tab', { name: 'Edit final' }).click()
+    await expect(editor).toHaveText('My unpreviewed edit')
+    await expect(page.getByRole('region', { name: 'Annotation impact preview' }).getByText('No anchor changes.')).toBeVisible()
+    await save.click()
+    await expect(page.getByTestId('final-report-body')).toHaveText('My unpreviewed edit')
   } finally {
     await request.delete(`/api/reports/${reportId}`)
   }

@@ -471,6 +471,7 @@ export function AnnotatedFinal({
         className={`${styles.primaryButton} ${styles.sheetButton}`}
         type="button"
         ref={sheetButton}
+        disabled={saving}
         aria-expanded={sheetOpen}
         aria-controls={ledgerID}
         onClick={() => {
