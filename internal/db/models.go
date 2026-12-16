@@ -262,6 +262,25 @@ type Report struct {
 	AiStyleOverride *string `json:"ai_style_override"`
 }
 
+type ReportAnnotation struct {
+	ID        int64  `json:"id"`
+	VariantID int64  `json:"variant_id"`
+	Number    int64  `json:"number"`
+	Body      string `json:"body"`
+	Anchor    string `json:"anchor"`
+	Status    string `json:"status"`
+	Revision  int64  `json:"revision"`
+	Author    string `json:"author"`
+	CreatedAt int64  `json:"created_at"`
+	UpdatedAt int64  `json:"updated_at"`
+}
+
+type ReportAnnotationCounter struct {
+	VariantID  int64 `json:"variant_id"`
+	ReportID   int64 `json:"report_id"`
+	LastNumber int64 `json:"last_number"`
+}
+
 type ReportEventSnapshot struct {
 	ID                 int64            `json:"id"`
 	ReportID           int64            `json:"report_id"`

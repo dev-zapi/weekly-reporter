@@ -1,0 +1,185 @@
+package reportannotations
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/dev-zapi/weekly-reporter/internal/db"
+)
+
+var (
+	ErrInvalidAudience   = errors.New("Specify the leadership or personal audience")
+	ErrMissingFinal      = errors.New("Final report not found for this audience")
+	ErrMissingAnnotation = errors.New("Annotation not found")
+	ErrEmptyBody         = errors.New("Enter an annotation")
+)
+
+// Author is assigned by the authenticated entry point.
+type Author struct {
+	Kind string `json:"kind"`
+	Name string `json:"name,omitempty"`
+}
+
+type Annotation struct {
+	Number     string     `json:"number"`
+	Body       string     `json:"body"`
+	Anchor     Anchor     `json:"anchor"`
+	Resolution Resolution `json:"resolution"`
+	Status     string     `json:"status"`
+	Revision   int64      `json:"revision"`
+	Author     Author     `json:"author"`
+	CreatedAt  string     `json:"createdAt"`
+	UpdatedAt  string     `json:"updatedAt"`
+}
+
+type Service struct {
+	Queries *db.Queries
+}
+
+type finalScope struct {
+	variantID int64
+	blocks    []Block
+}
+
+func readFinal(ctx context.Context, queries *db.Queries, reportID int64, audience string) (finalScope, error) {
+	if audience != "personal" && audience != "leadership" {
+		return finalScope{}, ErrInvalidAudience
+	}
+	report, err := queries.GetReportForReportRoutes(ctx, reportID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return finalScope{}, ErrMissingFinal
+	}
+	if err != nil {
+		return finalScope{}, err
+	}
+	variants, err := queries.ListReportVariantsForReportRoutes(ctx, db.ListReportVariantsForReportRoutesParams{IDFilter: int64(0), ReportFilter: int64(1), ReportID: reportID})
+	if err != nil {
+		return finalScope{}, err
+	}
+	for _, variant := range variants {
+		if variant.Variant != audience {
+			continue
+		}
+		if variant.FinalContent == nil || Normalize(*variant.FinalContent) == "" {
+			return finalScope{}, ErrMissingFinal
+		}
+		return finalScope{variant.ID, BuildBlocks(*variant.FinalContent)}, nil
+	}
+	if len(variants) == 0 && audience == "personal" && Normalize(report.Content) != "" {
+		// Keep the legacy personal variant's synthetic identity until a real
+		// variant is materialized by source regeneration.
+		return finalScope{-reportID, BuildBlocks(report.Content)}, nil
+	}
+	return finalScope{}, ErrMissingFinal
+}
+
+func (s Service) Create(ctx context.Context, reportID int64, audience, body string, target Target, author Author) (Annotation, error) {
+	body = strings.TrimSpace(body)
+	if body == "" {
+		return Annotation{}, ErrEmptyBody
+	}
+	var annotation Annotation
+	err := s.Queries.InImmediateTx(ctx, func(tx *db.Queries) error {
+		final, err := readFinal(ctx, tx, reportID, audience)
+		if err != nil {
+			return err
+		}
+		anchor, err := BuildAnchor(final.blocks, target)
+		if err != nil {
+			return err
+		}
+		anchorJSON, err := json.Marshal(anchor)
+		if err != nil {
+			return err
+		}
+		authorJSON, err := json.Marshal(author)
+		if err != nil {
+			return err
+		}
+		number, err := tx.AllocateReportAnnotationNumber(ctx, db.AllocateReportAnnotationNumberParams{
+			VariantID: final.variantID,
+			ReportID:  reportID,
+		})
+		if err != nil {
+			return err
+		}
+		now := time.Now().Unix()
+		row, err := tx.InsertReportAnnotation(ctx, db.InsertReportAnnotationParams{
+			VariantID: final.variantID, Number: number, Body: body,
+			Anchor: string(anchorJSON), Author: string(authorJSON), CreatedAt: now, UpdatedAt: now,
+		})
+		if err != nil {
+			return err
+		}
+		annotation, err = toAnnotation(row, final.blocks)
+		return err
+	})
+	return annotation, err
+}
+
+func (s Service) List(ctx context.Context, reportID int64, audience, status string) ([]Annotation, error) {
+	annotations := []Annotation{}
+	err := s.Queries.InTx(ctx, func(tx *db.Queries) error {
+		final, err := readFinal(ctx, tx, reportID, audience)
+		if err != nil {
+			return err
+		}
+		rows, err := tx.ListReportAnnotations(ctx, db.ListReportAnnotationsParams{VariantID: final.variantID, Status: status})
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
+			annotation, err := toAnnotation(row, final.blocks)
+			if err != nil {
+				return err
+			}
+			annotations = append(annotations, annotation)
+		}
+		return nil
+	})
+	return annotations, err
+}
+
+func (s Service) Get(ctx context.Context, reportID int64, audience string, number int64) (Annotation, error) {
+	var annotation Annotation
+	err := s.Queries.InTx(ctx, func(tx *db.Queries) error {
+		final, err := readFinal(ctx, tx, reportID, audience)
+		if err != nil {
+			return err
+		}
+		row, err := tx.GetReportAnnotation(ctx, db.GetReportAnnotationParams{VariantID: final.variantID, Number: number})
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrMissingAnnotation
+		}
+		if err != nil {
+			return err
+		}
+		annotation, err = toAnnotation(row, final.blocks)
+		return err
+	})
+	return annotation, err
+}
+
+func toAnnotation(row db.ReportAnnotation, blocks []Block) (Annotation, error) {
+	result := Annotation{
+		Number:    "A" + strconv.FormatInt(row.Number, 10),
+		Body:      row.Body,
+		Status:    row.Status,
+		Revision:  row.Revision,
+		CreatedAt: time.Unix(row.CreatedAt, 0).UTC().Format("2006-01-02T15:04:05.000Z"),
+		UpdatedAt: time.Unix(row.UpdatedAt, 0).UTC().Format("2006-01-02T15:04:05.000Z"),
+	}
+	if err := json.Unmarshal([]byte(row.Anchor), &result.Anchor); err != nil {
+		return Annotation{}, err
+	}
+	if err := json.Unmarshal([]byte(row.Author), &result.Author); err != nil {
+		return Annotation{}, err
+	}
+	result.Resolution = Resolve(result.Anchor, blocks)
+	return result, nil
+}

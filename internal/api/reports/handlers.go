@@ -620,6 +620,12 @@ func deleteReportHandler(deps Deps) http.HandlerFunc {
 			if err := tx.DeleteReportSnapshotsByReportForReportRoutes(ctx, reportID); err != nil {
 				return err
 			}
+			if err := tx.DeleteReportAnnotationsByReport(ctx, reportID); err != nil {
+				return err
+			}
+			if err := tx.DeleteReportAnnotationCountersByReport(ctx, reportID); err != nil {
+				return err
+			}
 			if err := tx.DeleteReportVariantsByReportForReportRoutes(ctx, reportID); err != nil {
 				return err
 			}

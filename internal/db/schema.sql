@@ -231,6 +231,28 @@ CREATE TABLE "raw_events" (
 	"updated_at" integer NOT NULL
 , "is_important" integer DEFAULT false);
 
+CREATE TABLE report_annotation_counters (
+  variant_id integer PRIMARY KEY NOT NULL,
+  report_id integer NOT NULL,
+  last_number integer NOT NULL CHECK (last_number > 0),
+  FOREIGN KEY (report_id) REFERENCES reports(id)
+);
+
+CREATE TABLE report_annotations (
+  id integer PRIMARY KEY AUTOINCREMENT NOT NULL,
+  variant_id integer NOT NULL,
+  number integer NOT NULL CHECK (number > 0),
+  body text NOT NULL,
+  anchor text NOT NULL,
+  status text DEFAULT 'open' NOT NULL CHECK (status IN ('open', 'resolved')),
+  revision integer DEFAULT 1 NOT NULL CHECK (revision > 0),
+  author text NOT NULL,
+  created_at integer NOT NULL,
+  updated_at integer NOT NULL,
+  UNIQUE (variant_id, number),
+  FOREIGN KEY (variant_id) REFERENCES report_annotation_counters(variant_id) ON UPDATE CASCADE
+);
+
 CREATE TABLE "report_event_snapshots" (
 	"id" integer PRIMARY KEY AUTOINCREMENT NOT NULL,
 	"report_id" integer NOT NULL,
@@ -348,6 +370,8 @@ CREATE UNIQUE INDEX "period_plans_scope_month_key_unique" ON "period_plans" ("sc
 CREATE UNIQUE INDEX "period_plans_scope_period_unique" ON "period_plans" ("scope","period_start","period_end");
 
 CREATE INDEX "plan_item_comments_plan_item_id_idx" ON "plan_item_comments" ("plan_item_id");
+
+CREATE INDEX report_annotation_counters_report_idx ON report_annotation_counters (report_id);
 
 CREATE UNIQUE INDEX "report_variants_report_variant_unique" ON "report_variants" ("report_id","variant");
 

@@ -1,7 +1,7 @@
 import { apiFetch, traceSuffix } from '@/lib/api-client'
 
 import { useEffect, useMemo, useState } from 'react'
-import { useNavigate } from 'react-router'
+import { useNavigate, useSearchParams } from 'react-router'
 import { Link } from 'react-router'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -23,6 +23,7 @@ import { toast } from 'sonner'
 import { MilkdownEditor } from '@/components/editor/MilkdownEditor'
 import { GenerationWorkspace } from '@/components/GenerationWorkspace'
 import { ReportReviewGate } from '@/components/report/ReportReviewGate'
+import { AnnotatedFinal } from '@/components/report/annotations/AnnotatedFinal'
 import { WorkbenchLayout } from '@/components/WorkbenchLayout'
 import type { AudienceVariant, FinalStatus, Report, ReportVariant } from '@/lib/db/schema'
 import { EMPTY_SOURCE_DRAFT } from '@/lib/reports/source-draft'
@@ -105,10 +106,13 @@ export function ReportWorkspace({
   initialAudience?: AudienceVariant
 }) {
   const navigate = useNavigate()
+  const [searchParams, setSearchParams] = useSearchParams()
+  const audienceParam = searchParams.get('audience')
+  const requestedAudience = isAudienceVariant(audienceParam) ? audienceParam : initialAudience
   const [bundle, setBundle] = useState<ReportBundle | null>(null)
   const [templates, setTemplates] = useState<TemplateOption[]>([])
   const [styleOptions, setStyles] = useState<StyleOption[]>([])
-  const [variant, setVariant] = useState<AudienceVariant>(initialAudience ?? 'personal')
+  const [variant, setVariant] = useState<AudienceVariant>(requestedAudience ?? 'personal')
   const [content, setContent] = useState('')
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState<string | null>(null)
@@ -151,14 +155,12 @@ export function ReportWorkspace({
         // The library carries its selected audience in the URL. Honor it
         // exactly: a requested variant that is absent must surface as missing,
         // never be replaced by the other audience's content.
-        const requestedAudience = isAudienceVariant(initialAudience)
-          ? initialAudience
-          : normalized.variants.find((item) => item.variant === 'personal')?.variant
+        const selectedAudience = requestedAudience ?? normalized.variants.find((item) => item.variant === 'personal')?.variant
             ?? normalized.variants[0]?.variant
             ?? 'personal'
-        const initialVariant = normalized.variants.find((item) => item.variant === requestedAudience) ?? null
+        const initialVariant = normalized.variants.find((item) => item.variant === selectedAudience) ?? null
         setBundle(normalized)
-        setVariant(requestedAudience)
+        setVariant(selectedAudience)
         setContent(initialVariant?.finalContent ?? initialVariant?.sourceDraft ?? '')
         setTemplates(allTemplates)
         setStyles((styleData.styles ?? []).map((item: { key: string; label: string }) => ({ key: item.key, label: item.label })))
@@ -170,12 +172,17 @@ export function ReportWorkspace({
     }
     void load()
     return () => { cancelled = true }
-  }, [reportId, initialAudience])
+  }, [reportId, requestedAudience])
 
   function selectVariant(nextVariant: AudienceVariant) {
     const next = bundle?.variants.find((item) => item.variant === nextVariant)
     if (!next) return
     setVariant(nextVariant)
+    setSearchParams((current) => {
+      const nextParams = new URLSearchParams(current)
+      nextParams.set('audience', nextVariant)
+      return nextParams
+    }, { replace: true })
     setContent(next.finalContent ?? next.sourceDraft ?? '')
     setEditorKey((key) => key + 1)
     setPane('final')
@@ -506,12 +513,13 @@ export function ReportWorkspace({
                         </div>
                       )}
                       <div className={styles.finalDocument}>
-                        <div
-                          data-testid="final-report-body"
-                          className={styles.documentBody}
-                        >
-                          <ReactMarkdown remarkPlugins={[remarkGfm]}>{currentVariant.finalContent}</ReactMarkdown>
-                        </div>
+                        <AnnotatedFinal
+                          key={`${reportId}:${variant}:${currentVariant.finalContent}`}
+                          reportID={reportId}
+                          audience={variant}
+                          markdown={currentVariant.finalContent ?? ''}
+                          bodyClassName={styles.documentBody}
+                        />
                       </div>
                       {editable && (
                         <div className={styles.inlineActions}>
