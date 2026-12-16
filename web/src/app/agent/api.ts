@@ -76,6 +76,23 @@ export type WriteReceipt = {
   undoneAt?: number
 }
 
+export type SyncBranchReceipt = {
+  name: string
+  status: 'pending' | 'failed' | 'success'
+  commitsCount: number
+  eventsCount: number
+  error?: string
+}
+
+export type SyncReceipt = {
+  changeId: number
+  turnId: number
+  status: 'running' | 'completed' | 'partial' | 'failed' | 'stopped'
+  sources: { sourceId: number; name: string; branches: SyncBranchReceipt[] }[]
+}
+
+export const syncOperation = 'collect_sources.sync'
+
 export type Turn = {
   id: number
   sequence: number
@@ -88,7 +105,7 @@ export type Turn = {
   modelParameters?: TurnModelParameters
   error?: string
   writeReceipts?: WriteReceipt[]
-  steps: { text?: string; tools?: { receipt?: ReadReceipt; error?: string }[] }[]
+  steps: { text?: string; syncReceipt?: SyncReceipt; tools?: { receipt?: ReadReceipt; error?: string }[] }[]
 }
 
 export type History = { session: Session; turns: Turn[]; before?: number }
@@ -101,9 +118,11 @@ export type Submission = {
 }
 
 export type StreamEvent =
-  | Exclude<GenerationStreamEvent, { type: 'tool-result' | 'start' }>
-  | (Extract<GenerationStreamEvent, { type: 'start' }> & { modelParameters?: TurnModelParameters })
+  | Exclude<GenerationStreamEvent, { type: 'tool-result' | 'start' | 'finish' }>
+  | (Extract<GenerationStreamEvent, { type: 'start' }> & { modelParameters?: TurnModelParameters; syncReceipt?: SyncReceipt })
   | (Extract<GenerationStreamEvent, { type: 'tool-result' }> & { receipt?: ReadReceipt; writeReceipt?: WriteReceipt; pendingChange?: PendingChangeRef })
+  | (Extract<GenerationStreamEvent, { type: 'finish' }> & { syncReceipt?: SyncReceipt })
+  | { type: 'sync-progress'; syncProgress: SyncBranchReceipt & { sourceId: number } }
 
 export async function sessionResponse(path = '', init?: RequestInit): Promise<Response> {
   const response = await apiFetch(`/api/agent/sessions${path}`, init)

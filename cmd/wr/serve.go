@@ -104,7 +104,13 @@ func runServe(args []string) error {
 
 	queries := db.New(conn)
 	recoveredAt := time.Now().UnixMilli()
-	if err := queries.RecoverAgentTurns(context.Background(), &recoveredAt); err != nil {
+	recoveryCtx := context.Background()
+	if err := queries.InImmediateTx(recoveryCtx, func(tx *db.Queries) error {
+		if err := tx.RecoverAgentSyncReceipts(recoveryCtx); err != nil {
+			return err
+		}
+		return tx.RecoverAgentTurns(recoveryCtx, &recoveredAt)
+	}); err != nil {
 		return fmt.Errorf("recover interrupted Agent turns: %w", err)
 	}
 

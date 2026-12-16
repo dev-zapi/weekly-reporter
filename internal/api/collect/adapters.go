@@ -30,6 +30,8 @@ type fetchOptions struct {
 	Since    *time.Time
 	Until    *time.Time
 	SkipPull bool
+	// LocalHead requests an exact refs/heads lookup for an approved branch.
+	LocalHead bool
 }
 
 // gitAdapter 对应 types.ts 的 GitAdapter。platform 字段不复制：src/lib/collect/types.ts
@@ -75,7 +77,9 @@ func (localGitAdapter) fetchCommits(ctx context.Context, opts fetchOptions) ([]g
 	if opts.Until != nil {
 		args = append(args, "--until="+jsdate.ISOString(opts.Until.UnixMilli()))
 	}
-	if opts.Branch != "" {
+	if opts.LocalHead {
+		args = append(args, "--end-of-options", "refs/heads/"+opts.Branch, "--")
+	} else if opts.Branch != "" {
 		args = append(args, opts.Branch)
 	}
 

@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
-import { sessionJSON, type PendingChange, type PendingChangePage } from './api'
+import { sessionJSON, syncOperation, type PendingChange, type PendingChangePage, type SyncReceipt } from './api'
+import { SyncReceiptDetails } from './sync-receipt'
 import styles from './workspace.module.css'
 
 type ChangeLists = { pending: PendingChange[]; resolved: PendingChange[]; before?: number }
 
-export function PendingChanges({ path, refreshKey, disabled }: {
+export function PendingChanges({ path, refreshKey, disabled, onConfirmSync }: {
   path: string
   refreshKey: string
   disabled: boolean
+  onConfirmSync: (change: PendingChange, retryTurnId?: number) => Promise<void>
 }) {
   const endpoint = `${path}/pending-changes`
   const [lists, setLists] = useState<ChangeLists>({ pending: [], resolved: [] })
@@ -87,7 +89,7 @@ export function PendingChanges({ path, refreshKey, disabled }: {
   }
 
   if (!lists.pending.length && !lists.resolved.length && !error) return null
-  const selection = lists.pending.filter((change) => selected.includes(change.id))
+  const selection = lists.pending.filter((change) => change.operation !== syncOperation && selected.includes(change.id))
   return (
     <section className={styles.pending} aria-label="Pending changes">
       <h2>Pending changes</h2>
@@ -100,7 +102,7 @@ export function PendingChanges({ path, refreshKey, disabled }: {
       {lists.pending.map((change) => (
         <ChangeCard key={change.id} value={change}>
           <div className={styles.changeActions}>
-            <label>
+            {change.operation !== syncOperation && <label>
               <input
                 type="checkbox"
                 aria-label={`Select ${change.target}`}
@@ -112,10 +114,14 @@ export function PendingChanges({ path, refreshKey, disabled }: {
                 }}
               />
               Select
-            </label>
-            <Button size="sm" aria-label={`Confirm ${change.target}`} disabled={disabled || saving} onClick={() => void mutate([change], 'confirm')}>
-              Confirm
-            </Button>
+            </label>}
+            {change.operation === syncOperation ? (
+              <Button size="sm" disabled={disabled || saving} onClick={() => void onConfirmSync(change)}>Confirm sync</Button>
+            ) : (
+              <Button size="sm" aria-label={`Confirm ${change.target}`} disabled={disabled || saving} onClick={() => void mutate([change], 'confirm')}>
+                Confirm
+              </Button>
+            )}
             <Button size="sm" variant="outline" aria-label={`Discard ${change.target}`} disabled={disabled || saving} onClick={() => void mutate([change], 'discard')}>
               Discard
             </Button>
@@ -125,7 +131,18 @@ export function PendingChanges({ path, refreshKey, disabled }: {
       {lists.resolved.length > 0 && (
         <details className={styles.changeHistory}>
           <summary>Change receipts</summary>
-          {lists.resolved.map((change) => <ChangeCard key={change.id} value={change} />)}
+          {lists.resolved.map((change) => {
+            const sync = change.operation === syncOperation && change.result ? change.result as SyncReceipt : undefined
+            return (
+              <ChangeCard key={change.id} value={change}>
+                {sync && sync.sources.some((source) => source.branches.some((branch) => branch.status !== 'success')) && (
+                  <Button size="sm" disabled={disabled || saving} onClick={() => void onConfirmSync(change, sync.turnId)}>
+                    Retry remaining branches
+                  </Button>
+                )}
+              </ChangeCard>
+            )
+          })}
           {lists.before && (
             <Button size="sm" variant="outline" disabled={saving} onClick={() => void loadEarlier()}>
               Load earlier receipts
@@ -138,6 +155,7 @@ export function PendingChanges({ path, refreshKey, disabled }: {
 }
 
 const changeLabels: Record<string, string> = {
+  'collect_sources.sync': 'Sync collection sources',
   'events.create': 'Create event',
   'events.update': 'Edit event',
   'events.delete': 'Delete event',
@@ -175,6 +193,7 @@ function ChangeCard({ value, children }: { value: PendingChange; children?: Reac
 
 function ChangeResult({ value }: { value: PendingChange }) {
   if (!value.result || typeof value.result !== 'object') return null
+  if (value.operation === syncOperation) return <SyncReceiptDetails value={value.result as SyncReceipt} />
   const result = value.result as Record<string, unknown>
   if (value.operation === 'events.create' && typeof result.id === 'number') {
     return <p>Recorded event #{result.id}</p>

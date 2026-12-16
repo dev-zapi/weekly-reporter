@@ -17,6 +17,7 @@ import (
 
 var agentTools = []aiclient.Tool{
 	eventTool,
+	collectSourcesTool,
 	{
 		Name:        "tags",
 		Description: "List timeline tags and their event counts. Propose a global tag rename or removal for browser review.",
@@ -74,6 +75,8 @@ func (s *Service) runTool(
 
 	operation := record.Name + "." + input.Operation
 	switch operation {
+	case syncOperation:
+		return s.proposeSync(ctx, prepared, turn, record, input, evidence, save)
 	case "events.create":
 		return s.appendManualEvent(ctx, prepared, turn, record, input.Params, input.Reason, evidence, save)
 	case "events.update", "events.delete", "tags.rename", "tags.delete":
@@ -84,7 +87,7 @@ func (s *Service) runTool(
 		}
 		return s.proposeChange(ctx, prepared.sessionID, turn, record, operation, params, input.Reason,
 			evidence, save)
-	case "events.list", "events.get", "events.heatmap", "events.references", "tags.list", "pending_changes.list", "pending_changes.get":
+	case "events.list", "events.get", "events.heatmap", "events.references", "tags.list", "pending_changes.list", "pending_changes.get", "collect_sources.list", "collect_sources.get":
 		if input.Reason != "" {
 			record.Error = operation + " accepts only operation and params"
 			return nil

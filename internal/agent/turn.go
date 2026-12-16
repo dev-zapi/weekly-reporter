@@ -21,11 +21,13 @@ const (
 
 type StreamEvent struct {
 	engine.WireEvent
-	Receipt         *ReadReceipt      `json:"receipt,omitempty"`
-	ModelParameters *ModelParameters  `json:"modelParameters,omitempty"`
-	WriteReceipt    *WriteReceipt     `json:"writeReceipt,omitempty"`
-	PendingChange   *PendingChangeRef `json:"pendingChange,omitempty"`
-	ErrorCode       string            `json:"errorCode,omitempty"`
+	SyncReceipt     *SyncReceipt        `json:"syncReceipt,omitempty"`
+	SyncProgress    *SyncBranchProgress `json:"syncProgress,omitempty"`
+	Receipt         *ReadReceipt        `json:"receipt,omitempty"`
+	ModelParameters *ModelParameters    `json:"modelParameters,omitempty"`
+	WriteReceipt    *WriteReceipt       `json:"writeReceipt,omitempty"`
+	PendingChange   *PendingChangeRef   `json:"pendingChange,omitempty"`
+	ErrorCode       string              `json:"errorCode,omitempty"`
 }
 
 func (s *Service) RunTurn(prepared PreparedTurn, emit func(StreamEvent) error) {
@@ -94,7 +96,7 @@ func (s *Service) RunTurn(prepared PreparedTurn, emit func(StreamEvent) error) {
 func (s *Service) runModel(prepared PreparedTurn, turn *Turn, emit func(StreamEvent) error) (*string, error) {
 	ctx := prepared.ctx
 	system := strings.Replace(prepared.system, "Never claim to have written or changed anything. ", "", 1) +
-		"\n" + manualEventInstructions + "\nBrowser timezone: " + turn.TimeZone +
+		"\n" + manualEventInstructions + "\nUse collect_sources to inspect configured sources and propose a separately approved sync. Read pending_changes.get for the sync receipt before reporting its results.\nBrowser timezone: " + turn.TimeZone +
 		". Request time: " + prepared.requestTime.Format(time.RFC3339) +
 		". The work week is Sunday through Friday, with Saturday assigned to the next work week."
 	budget := modelInputBudget(maxOutputTokens)
