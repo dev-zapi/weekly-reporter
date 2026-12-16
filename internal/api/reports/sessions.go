@@ -16,6 +16,7 @@ import (
 	"github.com/dev-zapi/weekly-reporter/internal/api/jsjson"
 	"github.com/dev-zapi/weekly-reporter/internal/api/jsnum"
 	"github.com/dev-zapi/weekly-reporter/internal/api/jsstr"
+	"github.com/dev-zapi/weekly-reporter/internal/api/prompts"
 	"github.com/dev-zapi/weekly-reporter/internal/api/respond"
 	"github.com/dev-zapi/weekly-reporter/internal/db"
 	generationlib "github.com/dev-zapi/weekly-reporter/internal/generation"
@@ -744,6 +745,9 @@ func messagePartToJSON(row db.ListGenerationMessagePartsForReportRoutesRow) mess
 // loadSystemPrompt 复刻 src/lib/ai.ts 的 getSystemPrompt(key)：
 // 先查 system_prompts，缺行时回退到硬编码文本（两份内容与 seed 一致）。
 func loadSystemPrompt(r *http.Request, deps Deps, key string) (string, error) {
+	if key == "generate" {
+		return prompts.GetGeneratePrompt(r.Context(), deps.Queries)
+	}
 	row, err := deps.Queries.GetSystemPromptForPromptRoutes(r.Context(), key)
 	if err == nil {
 		return row.PromptText, nil
@@ -754,8 +758,6 @@ func loadSystemPrompt(r *http.Request, deps Deps, key string) (string, error) {
 	switch key {
 	case "check":
 		return builtinCheckPrompt, nil
-	case "generate":
-		return builtinGeneratePrompt, nil
 	}
 	return "", errors.New("Unknown system prompt key: " + key)
 }
@@ -809,7 +811,7 @@ func styleFromRow(row db.AiStyle) aiStyle {
 // timeFromUnix 把 Unix 秒折回 time.Time（会话标题的时间标签用）。
 func timeFromUnix(seconds int64) time.Time { return time.Unix(seconds, 0) }
 
-// builtinCheckPrompt / builtinGeneratePrompt 是 src/lib/ai.ts 的两份硬编码兜底。
+// builtinCheckPrompt is the fallback for the check prompt.
 const builtinCheckPrompt = `你是一个周报写作助手。用户正在写周报，请分析以下内容并给出改进建议。
 
 内容：
@@ -825,12 +827,3 @@ const builtinCheckPrompt = `你是一个周报写作助手。用户正在写周�
 
 请给出具体、简洁的建议（每条不超过20字）。
 如果内容很好，返回空数组 []。`
-
-const builtinGeneratePrompt = `你是周报终版生成助手。请严格依据原稿中的事实，按照模板要求输出 Markdown 周报。
-
-规则：
-- 只处理当前受众版本提供的原稿，不得引入其他版本的信息。
-- 可以重组、合并、概括和补全表达，但不得虚构项目、数字、结果、时间或计划。
-- 模板是格式规范，不要输出模板占位符、解释文字或代码围栏。
-- 原稿没有事实支撑的章节请省略，或明确写出暂无内容。
-- 只返回终版 Markdown 正文。`

@@ -84,6 +84,23 @@ func literalMatches(content, query string, contextLines, maxMatches int) (int, [
 
 // QueryReportContentForSession 复刻 queryReportContentForSession。
 func QueryReportContentForSession(ctx context.Context, queries *db.Queries, sessionID int64, input ReportContentInput) ReportContentToolResult {
+	return queryReportContent(ctx, queries, input, func() (ReportHistoryScope, error) {
+		session, err := queries.GetGenerationSessionAudienceForQueryTools(ctx, sessionID)
+		return ReportHistoryScope{ReportID: session.ReportID, Audience: session.Variant}, err
+	}, false)
+}
+
+func QueryReportContentForAudience(ctx context.Context, queries *db.Queries, scope ReportHistoryScope, input ReportContentInput) ReportContentToolResult {
+	if !scope.validAudience() {
+		return contentInvalid("a personal or leadership audience is required")
+	}
+	return queryReportContent(ctx, queries, input, func() (ReportHistoryScope, error) {
+		return scope, nil
+	}, true)
+}
+
+func queryReportContent(ctx context.Context, queries *db.Queries, input ReportContentInput, getScope func() (ReportHistoryScope, error), strictHistory bool) ReportContentToolResult {
+
 	// ts 先做参数形状/范围校验，再查库。
 	if input.ReportID == nil || *input.ReportID != math.Trunc(*input.ReportID) || *input.ReportID <= 0 {
 		return contentInvalid("reportId must be a positive integer")
@@ -120,13 +137,17 @@ func QueryReportContentForSession(ctx context.Context, queries *db.Queries, sess
 		contextLines = int(value)
 	}
 
-	session, err := queries.GetGenerationSessionAudienceForQueryTools(ctx, sessionID)
+	scope, err := getScope()
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return contentQueryFailed("Generation session is unavailable")
 		}
 		log.Printf("[generation] Report content query failed: %v", err)
 		return contentQueryFailed("Failed to query historical report content")
+	}
+
+	if strictHistory && reportID == scope.ReportID {
+		return contentNotAvailable("The current writing target is unavailable as historical reference")
 	}
 
 	report, err := queries.GetReportForQueryTools(ctx, reportID)
@@ -140,7 +161,7 @@ func QueryReportContentForSession(ctx context.Context, queries *db.Queries, sess
 
 	variant, err := queries.GetReportVariantForQueryTools(ctx, db.GetReportVariantForQueryToolsParams{
 		ReportID: report.ID,
-		Variant:  session.Variant,
+		Variant:  scope.Audience,
 	})
 	hasVariant := true
 	if err != nil {
@@ -161,18 +182,20 @@ func QueryReportContentForSession(ctx context.Context, queries *db.Queries, sess
 	// unavailable 的分叉是这两个工具最容易被写错的地方：领导版一律
 	// NOT_AVAILABLE，个人版回成功但 found=false。
 	unavailable := func(message string) ReportContentToolResult {
-		if session.Variant == "leadership" {
+		if scope.Audience == "leadership" {
 			return contentNotAvailable(message)
 		}
 		return contentNotFound(reportIDValue)
 	}
 
 	if !hasVariant {
-		if !isLegacy || session.Variant != "personal" || input.AllowLegacy == nil || !*input.AllowLegacy {
+		if !isLegacy || scope.Audience != "personal" || input.AllowLegacy == nil || !*input.AllowLegacy ||
+			(strictHistory && jsstr.Trim(report.Content) == "") {
 			return unavailable("This historical report is not available for the current audience or authorization")
 		}
 	} else {
-		if variant.FinalStatus == "none" || variant.FinalContent == nil || *variant.FinalContent == "" {
+		if variant.FinalStatus == "none" || variant.FinalContent == nil || *variant.FinalContent == "" ||
+			(strictHistory && (jsstr.Trim(*variant.FinalContent) == "" || (variant.FinalStatus != "current" && variant.FinalStatus != "stale"))) {
 			return unavailable("The requested report has no current final for this audience")
 		}
 		if variant.FinalStatus == "stale" && (input.AllowStale == nil || !*input.AllowStale) {
@@ -198,7 +221,7 @@ func QueryReportContentForSession(ctx context.Context, queries *db.Queries, sess
 		Title:               report.Title,
 		WeekStart:           report.WeekStart,
 		WeekEnd:             report.WeekEnd,
-		Audience:            session.Variant,
+		Audience:            scope.Audience,
 		FinalStatus:         status,
 		IsLegacy:            isLegacy,
 		UpdatedAt:           jsdate.ISOStringFromUnix(updatedAt),

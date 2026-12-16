@@ -694,8 +694,10 @@ function WriteReceiptCard({ value, path, disabled, onReceipt }: {
     'events.create': 'Manual event',
     'plans.create': 'Plan item',
     'plan_comments.add': 'Plan item comment',
+    'reports.create': 'Weekly report',
   }[value.operation]
-  const content = value.operation === 'plans.create' ? value.result.text : value.result.content
+  const content = value.operation === 'reports.create' ? value.result.title
+    : value.operation === 'plans.create' ? value.result.text : value.result.content
 
   async function undo() {
     setUndoing(true)
@@ -718,8 +720,11 @@ function WriteReceiptCard({ value, path, disabled, onReceipt }: {
         <h3>{title} #{value.resourceId}</h3>
         {eventTime && <time className={styles.evidence} dateTime={eventTime}>{formatSystemDateTime(eventTime)}</time>}
         {value.operation === 'plan_comments.add' && <p className={styles.evidence}>Plan item #{value.result.planItemId}</p>}
+        {value.operation === 'reports.create' && <p className={styles.evidence}>{value.result.weekStart} – {value.result.weekEnd}</p>}
       </div>
-      <p>{content}</p>
+      <p>{value.operation === 'reports.create' && !value.undoneAt
+        ? <Link to={`/reports/${value.resourceId}`}>{content}</Link>
+        : content}</p>
       {value.undoneAt ? <p role="status" className={styles.status}>Undone</p>
         : value.modified ? <p className={styles.status}>Edited after recording</p>
         : <Button size="sm" variant="outline" disabled={disabled || undoing} onClick={() => void undo()}>

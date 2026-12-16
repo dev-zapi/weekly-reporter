@@ -185,7 +185,8 @@ func (s *Service) runModel(prepared PreparedTurn, turn *Turn, emit func(StreamEv
 			if read := record.untrustedRead(turn.ID); read != nil {
 				evidence = read
 			}
-			if record.WriteReceiptID == 0 && record.PendingChange == nil {
+			if record.WriteReceiptID == 0 && record.PendingChange == nil &&
+				(record.Receipt == nil || record.Receipt.Operation != readWritingInputsOperation) {
 				if err := save(s.queries); err != nil {
 					return nil, err
 				}

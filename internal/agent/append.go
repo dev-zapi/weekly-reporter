@@ -310,6 +310,8 @@ func (s *Service) UndoWriteReceipt(ctx context.Context, sessionID, receiptID int
 			err = events.DeleteManualEvent(ctx, tx, row.ResourceID, true)
 		case planCreateOperation, planCommentAddOperation:
 			err = undoPlanAppend(ctx, tx, row, s.now().Unix())
+		case reportCreateOperation:
+			err = undoReportAppend(ctx, tx, row)
 		default:
 			return ErrUndoConflict
 		}

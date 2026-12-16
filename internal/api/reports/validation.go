@@ -2,7 +2,6 @@ package reports
 
 import (
 	"encoding/json"
-	"strings"
 	"time"
 
 	"github.com/dev-zapi/weekly-reporter/internal/api/jsstr"
@@ -263,9 +262,3 @@ func parseCreateReportBody(body any) (createReportInput, []zodIssue) {
 
 // trimJS 复刻 String.prototype.trim。
 func trimJS(value string) string { return jsstr.Trim(value) }
-
-// lowerJS 复刻 String.prototype.toLowerCase。
-//
-// Go 的 strings.ToLower 与 JS 的 Unicode 默认大小写映射只在少数特殊字母上不同
-// （例如土耳其语 İ 的展开长度）；search 的两侧都走同一函数，因此匹配结果不受影响。
-func lowerJS(value string) string { return strings.ToLower(value) }

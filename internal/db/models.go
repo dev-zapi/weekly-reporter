@@ -66,6 +66,17 @@ type AgentWriteReceipt struct {
 	UndoneAt   *int64 `json:"undone_at"`
 }
 
+type AgentWritingMaterial struct {
+	ID             int64  `json:"id"`
+	TurnID         int64  `json:"turn_id"`
+	ToolCallID     string `json:"tool_call_id"`
+	ReportID       int64  `json:"report_id"`
+	Audience       string `json:"audience"`
+	SourceRevision int64  `json:"source_revision"`
+	MaterialJson   string `json:"material_json"`
+	CreatedAt      int64  `json:"created_at"`
+}
+
 type AiConfig struct {
 	ID                int64            `json:"id"`
 	Protocol          string           `json:"protocol"`

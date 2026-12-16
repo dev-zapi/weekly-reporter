@@ -1,3 +1,4 @@
+import { Link } from 'react-router'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { sessionJSON, syncOperation, type PendingChange, type PendingChangePage, type SyncReceipt } from './api'
@@ -163,6 +164,10 @@ const changeLabels: Record<string, string> = {
   'plan_comments.delete': 'Delete plan item comment',
   'collect_sources.sync': 'Sync collection sources',
   'events.create': 'Create event',
+  'reports.create': 'Create report',
+  'reports.update': 'Edit report title',
+  'reports.delete': 'Delete report',
+  'reports.regenerate_source': 'Regenerate source drafts',
   'events.update': 'Edit event',
   'events.delete': 'Delete event',
   'tags.rename': 'Rename tag',
@@ -221,6 +226,12 @@ function ChangeResult({ value }: { value: PendingChange }) {
   }
   if (typeof result.id === 'number') {
     switch (value.operation) {
+      case 'reports.create':
+      case 'reports.update':
+      case 'reports.regenerate_source':
+        return <p><Link to={`/reports/${result.id}`}>Open report #{result.id}</Link></p>
+      case 'reports.delete':
+        return <p>Deleted report #{result.id}</p>
       case 'plans.create':
         return <p>Created plan item #{result.id}</p>
       case 'plans.update':
