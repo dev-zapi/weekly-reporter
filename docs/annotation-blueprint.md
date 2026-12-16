@@ -20,7 +20,7 @@
 
 ### 应用内采用
 
-- 只有用户明确要求查看、处理或回复时调用 annotations.list。默认查询 open，支持 resolved、锚点状态和分页，每次最多 50 条、4k tokens，同轮最多 3 次。
+- 系统 Agent 在用户明确要求查看、处理或回复时调用 `report_annotations.list/get`。列表默认查询 open，支持 resolved、锚点状态和分页，每次最多 50 条、4k tokens，同轮最多 3 次。`report_annotations.reply` 追加独立回复，按系统 Agent 的追加写入规则执行。写作时只把目标受众的相关批注作为改稿请求。
 - propose_final_report 接受 annotationHandling，按批注 id 保存 expectedRevision，动作允许 resolve、reanchor、resolve_and_reanchor，可带一条回复。采用事务校验 sourceRevision、finalRevision、批注存在性、批注 revision 和动作前提，再写终版及批注副作用。冲突整笔回滚，拒绝没有批注副作用。
 
 ## HTTP、wrp 与外部 Agent
