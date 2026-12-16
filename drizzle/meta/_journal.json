@@ -337,6 +337,13 @@
       "when": 1797382800006,
       "tag": "0047_agent_write_receipts",
       "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "6",
+      "when": 1797382800007,
+      "tag": "0048_agent_pending_changes",
+      "breakpoints": true
     }
   ]
 }

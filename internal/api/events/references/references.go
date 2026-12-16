@@ -3,6 +3,9 @@
 package references
 
 import (
+	"context"
+	"database/sql"
+	"errors"
 	"log"
 	"net/http"
 	"strings"
@@ -35,9 +38,10 @@ const excerptLength = 80
 
 // referrer 是引用方事件的最小投影。eventTime 是 drizzle 的 Date，经
 // NextResponse.json（JSON.stringify）序列化为 ISO 8601 UTC 毫秒串。
-type referrer struct {
+type EventReferrer struct {
 	ID        int64  `json:"id"`
 	Content   string `json:"content"`
+	Truncated bool   `json:"truncated,omitempty"`
 	EventTime string `json:"eventTime"`
 }
 
@@ -89,88 +93,89 @@ func getHandler(deps Deps) http.HandlerFunc {
 			return
 		}
 
-		ctx := r.Context()
-
-		// 存在性检查先于反查：事件存在但没人引用是 200 + 两个空集合，不是 404。
-		exists, err := deps.Queries.RawEventExists(ctx, id)
-		if err != nil {
-			log.Printf("Error fetching event referrers: %v", err)
-			respond.Error(w, http.StatusInternalServerError, "Failed to fetch referrers", "FETCH_REFERRERS_ERROR")
-			return
-		}
-		if !exists {
+		result, err := Get(r.Context(), deps.Queries, id)
+		if errors.Is(err, sql.ErrNoRows) {
 			respond.JSON(w, http.StatusNotFound, respond.ErrorBody{Error: "Event not found"})
 			return
 		}
-
-		rows, err := deps.Queries.ListEventReferrers(ctx, id)
 		if err != nil {
 			log.Printf("Error fetching event referrers: %v", err)
 			respond.Error(w, http.StatusInternalServerError, "Failed to fetch referrers", "FETCH_REFERRERS_ERROR")
 			return
 		}
-		commentRows, err := deps.Queries.ListCommentReferrers(ctx, id)
-		if err != nil {
-			log.Printf("Error fetching event referrers: %v", err)
-			respond.Error(w, http.StatusInternalServerError, "Failed to fetch referrers", "FETCH_REFERRERS_ERROR")
-			return
-		}
+		respond.JSON(w, http.StatusOK, result)
+	}
+}
 
-		annotationRows, err := deps.Queries.ListReportAnnotationReferrers(ctx, id)
-		if err != nil {
-			log.Printf("Error fetching annotation referrers: %v", err)
-			respond.Error(w, http.StatusInternalServerError, "Failed to fetch referrers", "FETCH_REFERRERS_ERROR")
-			return
-		}
+type commentReferrers struct {
+	Count    int               `json:"count"`
+	Comments []commentReferrer `json:"comments"`
+}
 
-		referrers := make([]referrer, 0, len(rows))
-		for _, row := range rows {
-			referrers = append(referrers, referrer{
-				ID:        row.ID,
-				Content:   row.Content,
-				EventTime: isoMillis(row.EventTime),
-			})
-		}
+type EventReferences struct {
+	Referrers           []EventReferrer     `json:"referrers"`
+	CommentReferrers    commentReferrers    `json:"commentReferrers"`
+	AnnotationReferrers annotationReferrers `json:"annotationReferrers"`
+}
 
-		comments := make([]commentReferrer, 0, len(commentRows))
-		for _, row := range commentRows {
-			comments = append(comments, commentReferrer{
-				CommentID:   row.CommentID,
-				PlanItemID:  row.PlanItemID,
-				Excerpt:     toExcerpt(row.Content),
-				Author:      row.Author,
-				CreatedAt:   isoMillis(row.CreatedAt),
-				Scope:       row.Scope,
-				PeriodStart: row.PeriodStart,
-				PeriodEnd:   row.PeriodEnd,
-				MonthKey:    row.MonthKey,
-			})
-		}
+func Get(ctx context.Context, queries *db.Queries, id int64) (EventReferences, error) {
+	exists, err := queries.RawEventExists(ctx, id)
+	if err != nil {
+		return EventReferences{}, err
+	}
+	if !exists {
+		return EventReferences{}, sql.ErrNoRows
+	}
+	rows, err := queries.ListEventReferrers(ctx, id)
+	if err != nil {
+		return EventReferences{}, err
+	}
+	commentRows, err := queries.ListCommentReferrers(ctx, id)
+	if err != nil {
+		return EventReferences{}, err
+	}
+	annotationRows, err := queries.ListReportAnnotationReferrers(ctx, id)
+	if err != nil {
+		return EventReferences{}, err
+	}
 
-		annotations := make([]annotationReferrer, 0, len(annotationRows))
-		for _, row := range annotationRows {
-			annotations = append(annotations, annotationReferrer{
-				ReportID: row.ReportID, Audience: row.Audience, Number: reportannotations.FormatNumber(row.Number),
-				Title: row.Title, ReplyID: row.ReplyID, Excerpt: toExcerpt(row.Content),
-			})
-		}
-
-		respond.JSON(w, http.StatusOK, struct {
-			Referrers        []referrer `json:"referrers"`
-			CommentReferrers struct {
-				Count    int               `json:"count"`
-				Comments []commentReferrer `json:"comments"`
-			} `json:"commentReferrers"`
-			AnnotationReferrers annotationReferrers `json:"annotationReferrers"`
-		}{
-			Referrers: referrers,
-			CommentReferrers: struct {
-				Count    int               `json:"count"`
-				Comments []commentReferrer `json:"comments"`
-			}{Count: len(comments), Comments: comments},
-			AnnotationReferrers: annotationReferrers{Count: len(annotations), Annotations: annotations},
+	referrers := make([]EventReferrer, 0, len(rows))
+	for _, row := range rows {
+		referrers = append(referrers, EventReferrer{
+			ID:        row.ID,
+			Content:   row.Content,
+			EventTime: isoMillis(row.EventTime),
 		})
 	}
+
+	comments := make([]commentReferrer, 0, len(commentRows))
+	for _, row := range commentRows {
+		comments = append(comments, commentReferrer{
+			CommentID:   row.CommentID,
+			PlanItemID:  row.PlanItemID,
+			Excerpt:     toExcerpt(row.Content),
+			Author:      row.Author,
+			CreatedAt:   isoMillis(row.CreatedAt),
+			Scope:       row.Scope,
+			PeriodStart: row.PeriodStart,
+			PeriodEnd:   row.PeriodEnd,
+			MonthKey:    row.MonthKey,
+		})
+	}
+
+	annotations := make([]annotationReferrer, 0, len(annotationRows))
+	for _, row := range annotationRows {
+		annotations = append(annotations, annotationReferrer{
+			ReportID: row.ReportID, Audience: row.Audience, Number: reportannotations.FormatNumber(row.Number),
+			Title: row.Title, ReplyID: row.ReplyID, Excerpt: toExcerpt(row.Content),
+		})
+	}
+
+	return EventReferences{
+		Referrers:           referrers,
+		CommentReferrers:    commentReferrers{Count: len(comments), Comments: comments},
+		AnnotationReferrers: annotationReferrers{Count: len(annotations), Annotations: annotations},
+	}, nil
 }
 
 // toExcerpt 复刻 src/lib/plan-item-comments/db.ts 的 toExcerpt：

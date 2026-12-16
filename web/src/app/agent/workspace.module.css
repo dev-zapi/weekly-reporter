@@ -274,3 +274,68 @@
   font-size: .8125rem;
   font-weight: 600;
 }
+
+.pending {
+  display: grid;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.pending > button {
+  justify-self: start;
+}
+
+.changeActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+.changeActions label {
+  display: flex;
+  gap: 0.375rem;
+  align-items: center;
+  margin-right: auto;
+}
+
+.receipt .changeDiff {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.5rem;
+}
+
+.changeDiff dd {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.changeDiff ins,
+.changeDiff del {
+  padding: 0.25rem 0.375rem;
+  border-radius: 0.25rem;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.changeDiff ins {
+  background: color-mix(in srgb, var(--primary) 14%, transparent);
+  text-decoration: none;
+}
+
+.changeDiff del {
+  background: color-mix(in srgb, var(--destructive) 12%, transparent);
+}
+
+.changeHistory > summary {
+  cursor: pointer;
+}
+
+.changeHistory > .receipt {
+  margin-top: 0.5rem;
+}
+
+.readResult {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

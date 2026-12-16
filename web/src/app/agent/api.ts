@@ -7,7 +7,7 @@ export type SessionPage = { sessions: Session[]; before?: number }
 export type SessionEdit = { title?: string; archived?: boolean }
 type Cursor = { id: number; eventTime: number }
 
-export type ReadReceipt = {
+type TimelineReadReceipt = {
   operation: 'events.list'
   source: 'Timeline'
   query: {
@@ -25,6 +25,37 @@ export type ReadReceipt = {
   nextCursor: Cursor | null
   hasMore: boolean
 }
+
+export type ReadReceipt = TimelineReadReceipt | {
+  operation: string
+  source: string
+  query?: never
+  result?: unknown
+}
+
+export type PendingChangeRef = {
+  id: number
+  operation: string
+  target: string
+  status: 'pending' | 'confirmed' | 'discarded'
+  version: string
+}
+
+export type PendingChange = PendingChangeRef & {
+  reason: string
+  source: {
+    turnId: number
+    toolCallId: string
+    usesUntrustedData?: boolean
+    evidence?: { turnId: number; toolCallId: string; operation: string }
+  }
+  diff: { target?: string; field: string; before: unknown; after: unknown }[]
+  createdAt: number
+  resolvedAt?: number
+  result?: unknown
+}
+
+export type PendingChangePage = { changes: PendingChange[]; before?: number }
 
 export type TurnModelParameters = {
   providerHost?: string
@@ -72,7 +103,7 @@ export type Submission = {
 export type StreamEvent =
   | Exclude<GenerationStreamEvent, { type: 'tool-result' | 'start' }>
   | (Extract<GenerationStreamEvent, { type: 'start' }> & { modelParameters?: TurnModelParameters })
-  | (Extract<GenerationStreamEvent, { type: 'tool-result' }> & { receipt?: ReadReceipt; writeReceipt?: WriteReceipt })
+  | (Extract<GenerationStreamEvent, { type: 'tool-result' }> & { receipt?: ReadReceipt; writeReceipt?: WriteReceipt; pendingChange?: PendingChangeRef })
 
 export async function sessionResponse(path = '', init?: RequestInit): Promise<Response> {
   const response = await apiFetch(`/api/agent/sessions${path}`, init)

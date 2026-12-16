@@ -119,3 +119,24 @@ SELECT CAST((
   OR EXISTS(SELECT 1 FROM report_annotation_reply_references WHERE referenced_event_id = sqlc.arg(id))
   OR EXISTS(SELECT 1 FROM report_event_snapshots WHERE raw_event_id = sqlc.arg(id))
 ) AS INTEGER);
+
+-- name: ListEventChangeLinks :many
+SELECT kind, linked_id FROM (
+  SELECT 'Event references' AS kind, event_references.referenced_event_id AS linked_id
+  FROM event_references WHERE event_references.event_id = sqlc.arg(id)
+  UNION ALL
+  SELECT 'Referring events', event_references.event_id
+  FROM event_references WHERE event_references.referenced_event_id = sqlc.arg(id)
+  UNION ALL
+  SELECT 'Plan item references', event_plan_references.plan_item_id
+  FROM event_plan_references WHERE event_plan_references.event_id = sqlc.arg(id)
+  UNION ALL
+  SELECT 'Referring comments', comment_references.comment_id
+  FROM comment_references WHERE comment_references.referenced_event_id = sqlc.arg(id)
+  UNION ALL
+  SELECT 'Referring annotations', report_annotation_references.annotation_id
+  FROM report_annotation_references WHERE report_annotation_references.referenced_event_id = sqlc.arg(id)
+  UNION ALL
+  SELECT 'Referring annotation replies', report_annotation_reply_references.reply_id
+  FROM report_annotation_reply_references WHERE report_annotation_reply_references.referenced_event_id = sqlc.arg(id)
+) ORDER BY kind, linked_id;

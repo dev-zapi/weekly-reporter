@@ -20,17 +20,20 @@ const dateLayout = "2006-01-02"
 
 var eventTool = aiclient.Tool{
 	Name: "events",
-	Description: "Get a page of recorded timeline events for a date range, or create a manual event explicitly requested by the user. " +
+	Description: "Read timeline events, heatmap or references. Create a manual event, or propose an event edit or deletion. " +
 		"Use relativeRange for relative calendar queries. " +
 		"Pass the returned nextCursor with the same filters to continue paging.",
 	Parameters: json.RawMessage(`{
 	  "type":"object","additionalProperties":false,"required":["operation","params"],
 	  "properties":{
-	    "operation":{"type":"string","enum":["list","create"]},
-	    "reason":{"type":"string","description":"Required for create. State why the current user message authorizes this write. Omit for list."},
+	    "operation":{"type":"string","enum":["list","get","heatmap","references","create","update","delete"]},
+	    "reason":{"type":"string","description":"Required for create, update and delete. State why the user requests the change."},
 	    "params":{"type":"object","additionalProperties":false,"properties":{
-	      "content":{"type":"string","description":"Required for create. The manual event text specified by the user. Preserve #tags, @event and %plan item references exactly."},
-	      "eventTime":{"type":"string","description":"Optional work time for create only. RFC3339 with offset. Omit to record it at the current time."},
+	      "content":{"type":"string","description":"Event text for create or update. Preserve #tags, @event and %plan item references exactly."},
+	      "eventTime":{"type":"string","description":"Work time for create or update. RFC3339 with offset. Omit to record it at the current time."},
+	      "id":{"type":"integer","minimum":1,"description":"Event ID for get, references, update or delete."},
+	      "days":{"type":"integer","minimum":1,"maximum":365,"description":"Lookback for heatmap, default 30. Uses the browser timezone."},
+	      "isImportant":{"type":"boolean","description":"New importance flag for update."},
 	      "relativeRange":{"type":"string","enum":["today","yesterday","this_week","last_week","next_week"],
 	        "description":"The server resolves the range in the browser timezone. Do not combine with explicit dates."},
 	      "date":{"type":"string","description":"Single calendar day as an RFC3339 instant with offset, e.g. 2026-11-03T00:00:00+08:00."},
@@ -38,6 +41,7 @@ var eventTool = aiclient.Tool{
 	      "endDate":{"type":"string","description":"Last calendar day, inclusive, as an RFC3339 instant with offset."},
 	      "source":{"type":"string","enum":["manual","auto"]},
 	      "limit":{"type":"integer","minimum":1,"maximum":25,"description":"Page size, default 10."},
+	      "offset":{"type":"integer","minimum":0,"description":"For references, pass nextOffset to continue."},
 	      "cursor":{"type":"object","additionalProperties":false,"required":["id","eventTime"],"properties":{
 	        "id":{"type":"integer","minimum":1},"eventTime":{"type":"integer","description":"Unix milliseconds from nextCursor."}
 	      }}
@@ -82,10 +86,12 @@ type TimelineEvent struct {
 type ReadReceipt struct {
 	Operation  string          `json:"operation"`
 	Source     string          `json:"source"`
-	Query      TimelineQuery   `json:"query"`
+	Query      *TimelineQuery  `json:"query,omitempty"`
 	Events     []TimelineEvent `json:"events"`
 	NextCursor *events.Cursor  `json:"nextCursor"`
 	HasMore    bool            `json:"hasMore"`
+	Result     json.RawMessage `json:"result,omitempty"`
+	Untrusted  bool            `json:"untrusted,omitempty"`
 }
 
 func (s *Service) readTimeline(ctx context.Context, raw json.RawMessage, requestTime time.Time) (*ReadReceipt, error) {
@@ -115,7 +121,7 @@ func (s *Service) readTimeline(ctx context.Context, raw json.RawMessage, request
 		return nil, errors.New("failed to read the timeline")
 	}
 	receipt := &ReadReceipt{
-		Operation: "events.list", Source: "Timeline", Query: query,
+		Operation: "events.list", Source: "Timeline", Query: &query,
 		Events: make([]TimelineEvent, 0, len(page.Events)), NextCursor: page.NextCursor, HasMore: page.HasMore,
 	}
 	for _, event := range page.Events {

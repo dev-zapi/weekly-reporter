@@ -1,0 +1,199 @@
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { Button } from '@/components/ui/button'
+import { sessionJSON, type PendingChange, type PendingChangePage } from './api'
+import styles from './workspace.module.css'
+
+type ChangeLists = { pending: PendingChange[]; resolved: PendingChange[]; before?: number }
+
+export function PendingChanges({ path, refreshKey, disabled }: {
+  path: string
+  refreshKey: string
+  disabled: boolean
+}) {
+  const endpoint = `${path}/pending-changes`
+  const [lists, setLists] = useState<ChangeLists>({ pending: [], resolved: [] })
+  const [selected, setSelected] = useState<number[]>([])
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+
+  const fetchChanges = useCallback(async (signal?: AbortSignal): Promise<ChangeLists> => {
+    const [pending, resolved] = await Promise.all([
+      sessionJSON<PendingChangePage>(`${endpoint}?status=pending`, { signal }),
+      sessionJSON<PendingChangePage>(`${endpoint}?status=resolved`, { signal }),
+    ])
+    return { pending: pending.changes, resolved: resolved.changes, before: resolved.before }
+  }, [endpoint])
+
+  const receiveChanges = useCallback((result: ChangeLists) => {
+    setLists(result)
+    setSelected((current) => current.filter((id) => result.pending.some((change) => change.id === id)))
+  }, [])
+
+  useEffect(() => {
+    const request = new AbortController()
+    void fetchChanges(request.signal).then((result) => {
+      if (!request.signal.aborted) receiveChanges(result)
+    }).catch((cause: unknown) => {
+      if (!request.signal.aborted) setError(changeError(cause))
+    })
+    return () => request.abort()
+  }, [fetchChanges, receiveChanges, refreshKey])
+
+  async function mutate(changes: PendingChange[], action: 'confirm' | 'discard') {
+    setSaving(true)
+    setError('')
+    const confirm = action === 'confirm'
+    try {
+      if (confirm) {
+        await sessionJSON<PendingChangePage>(`${endpoint}/confirm`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            changes: changes.map(({ id, version }) => ({ id, expectedVersion: version })),
+          }),
+        })
+      } else {
+        await sessionJSON<PendingChange>(`${endpoint}/${changes[0].id}/discard`, { method: 'POST' })
+      }
+      await fetchChanges().then(receiveChanges)
+    } catch (cause) {
+      const resolved = await Promise.all(changes.map(({ id }) =>
+        sessionJSON<PendingChange>(`${endpoint}/${id}`).catch(() => undefined),
+      ))
+      await fetchChanges().then(receiveChanges).catch(() => undefined)
+      const status = confirm ? 'confirmed' : 'discarded'
+      if (!resolved.every((change) => change?.status === status)) setError(changeError(cause))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function loadEarlier() {
+    if (!lists.before) return
+    setSaving(true)
+    setError('')
+    try {
+      const page = await sessionJSON<PendingChangePage>(`${endpoint}?status=resolved&before=${lists.before}`)
+      setLists((current) => ({
+        ...current,
+        resolved: [...current.resolved, ...page.changes.filter((change) => !current.resolved.some(({ id }) => id === change.id))],
+        before: page.before,
+      }))
+    } catch (cause) {
+      setError(changeError(cause))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  if (!lists.pending.length && !lists.resolved.length && !error) return null
+  const selection = lists.pending.filter((change) => selected.includes(change.id))
+  return (
+    <section className={styles.pending} aria-label="Pending changes">
+      <h2>Pending changes</h2>
+      {error && <p className={styles.error} role="alert">{error}</p>}
+      {selection.length > 0 && (
+        <Button size="sm" disabled={disabled || saving} onClick={() => void mutate(selection, 'confirm')}>
+          Confirm selected ({selection.length})
+        </Button>
+      )}
+      {lists.pending.map((change) => (
+        <ChangeCard key={change.id} value={change}>
+          <div className={styles.changeActions}>
+            <label>
+              <input
+                type="checkbox"
+                aria-label={`Select ${change.target}`}
+                checked={selected.includes(change.id)}
+                disabled={disabled || saving}
+                onChange={(event) => {
+                  const checked = event.currentTarget.checked
+                  setSelected((current) => checked ? [...current, change.id] : current.filter((id) => id !== change.id))
+                }}
+              />
+              Select
+            </label>
+            <Button size="sm" aria-label={`Confirm ${change.target}`} disabled={disabled || saving} onClick={() => void mutate([change], 'confirm')}>
+              Confirm
+            </Button>
+            <Button size="sm" variant="outline" aria-label={`Discard ${change.target}`} disabled={disabled || saving} onClick={() => void mutate([change], 'discard')}>
+              Discard
+            </Button>
+          </div>
+        </ChangeCard>
+      ))}
+      {lists.resolved.length > 0 && (
+        <details className={styles.changeHistory}>
+          <summary>Change receipts</summary>
+          {lists.resolved.map((change) => <ChangeCard key={change.id} value={change} />)}
+          {lists.before && (
+            <Button size="sm" variant="outline" disabled={saving} onClick={() => void loadEarlier()}>
+              Load earlier receipts
+            </Button>
+          )}
+        </details>
+      )}
+    </section>
+  )
+}
+
+const changeLabels: Record<string, string> = {
+  'events.create': 'Create event',
+  'events.update': 'Edit event',
+  'events.delete': 'Delete event',
+  'tags.rename': 'Rename tag',
+  'tags.delete': 'Remove tag',
+}
+
+function ChangeCard({ value, children }: { value: PendingChange; children?: ReactNode }) {
+  return (
+    <details className={styles.receipt}>
+      <summary>
+        <span>{value.target}</span>
+        <span>{value.status === 'pending' ? changeLabels[value.operation] ?? value.operation
+          : value.status === 'confirmed' ? 'Confirmed' : 'Discarded'}</span>
+      </summary>
+      {value.status !== 'pending' && <p className={styles.evidence}>{changeLabels[value.operation] ?? value.operation}</p>}
+      <p>{value.reason}</p>
+      {value.source.evidence && <p className={styles.evidence}>Uses data from {value.source.evidence.operation}</p>}
+      {value.status === 'confirmed' && <ChangeResult value={value} />}
+      <dl className={styles.changeDiff}>
+        {value.diff.map(({ target, field, before, after }, index) => (
+          <div key={index}>
+            <dt>{target ? `${target} · ${field}` : field}</dt>
+            <dd>
+              {before != null && <del>{diffValue(before)}</del>}
+              {after != null && <ins>{diffValue(after)}</ins>}
+            </dd>
+          </div>
+        ))}
+      </dl>
+      {children}
+    </details>
+  )
+}
+
+function ChangeResult({ value }: { value: PendingChange }) {
+  if (!value.result || typeof value.result !== 'object') return null
+  const result = value.result as Record<string, unknown>
+  if (value.operation === 'events.create' && typeof result.id === 'number') {
+    return <p>Recorded event #{result.id}</p>
+  }
+  if (value.operation === 'tags.rename' && typeof result.eventsUpdated === 'number') {
+    return <p>Updated {result.eventsUpdated} {result.eventsUpdated === 1 ? 'event' : 'events'}</p>
+  }
+  if (value.operation === 'tags.delete' && typeof result.removed === 'number') {
+    return <p>Removed from {result.removed} {result.removed === 1 ? 'event' : 'events'}</p>
+  }
+  return null
+}
+
+function diffValue(value: unknown): string {
+  if (typeof value === 'string') return value
+  if (typeof value === 'boolean') return value ? 'Yes' : 'No'
+  return JSON.stringify(value)
+}
+
+function changeError(cause: unknown): string {
+  return cause instanceof Error ? cause.message : 'Could not update the pending changes.'
+}

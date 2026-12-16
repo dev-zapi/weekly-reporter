@@ -100,3 +100,70 @@ func DeleteManualEvent(ctx context.Context, queries *db.Queries, id int64, prote
 		return tx.DeleteRawEvent(ctx, id)
 	})
 }
+
+type EventDetail struct {
+	Event
+	Tags []string `json:"tags"`
+}
+
+func Get(ctx context.Context, queries *db.Queries, id int64) (EventDetail, error) {
+	row, err := queries.GetRawEvent(ctx, id)
+	if err != nil {
+		return EventDetail{}, err
+	}
+	tags, err := queries.ListEventTagNames(ctx, id)
+	if err != nil {
+		return EventDetail{}, err
+	}
+	metadata, err := metadataFromColumn(row.Metadata)
+	if err != nil {
+		return EventDetail{}, err
+	}
+	return EventDetail{
+		Event: Event{
+			ID: row.ID, EventTime: isoFromUnix(row.EventTime), Source: row.Source, Content: row.Content,
+			Metadata: metadata, Category: row.Category, IsImportant: boolFromColumn(row.IsImportant),
+			CreatedAt: isoFromUnix(row.CreatedAt), UpdatedAt: isoFromUnix(row.UpdatedAt),
+		},
+		Tags: tags,
+	}, nil
+}
+
+// Update applies existing event fields and keeps the manual event indexes in sync.
+func Update(ctx context.Context, queries *db.Queries, params db.UpdateRawEventParams) (Event, error) {
+	if params.Content != nil {
+		if err := ValidateManualContent(*params.Content); err != nil {
+			return Event{}, err
+		}
+	}
+	var updated Event
+	err := queries.InImmediateTx(ctx, func(tx *db.Queries) error {
+		row, err := tx.UpdateRawEvent(ctx, params)
+		if err != nil {
+			return err
+		}
+		if params.Content != nil && row.Source == "manual" {
+			content := *params.Content
+			if err := syncEventTags(ctx, tx, row.ID, parseTags(content)); err != nil {
+				return err
+			}
+			if err := syncEventReferences(ctx, tx, row.ID, ParseReferences(content)); err != nil {
+				return err
+			}
+			if err := syncEventPlanReferences(ctx, tx, row.ID, ParsePlanReferences(content)); err != nil {
+				return err
+			}
+		}
+		metadata, err := metadataFromColumn(row.Metadata)
+		if err != nil {
+			return err
+		}
+		updated = Event{
+			ID: row.ID, EventTime: isoFromUnix(row.EventTime), Source: row.Source, Content: row.Content,
+			Metadata: metadata, Category: row.Category, IsImportant: boolFromColumn(row.IsImportant),
+			CreatedAt: isoFromUnix(row.CreatedAt), UpdatedAt: isoFromUnix(row.UpdatedAt),
+		}
+		return nil
+	})
+	return updated, err
+}

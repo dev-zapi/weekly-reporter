@@ -212,7 +212,7 @@ func responseID(t *testing.T, response *httptest.ResponseRecorder) int64 {
 	return row.ID
 }
 
-func TestAgentAppendRequiresUserContentWhenTimelineSuppliesEvidence(t *testing.T) {
+func TestAgentAppendRequiresReviewWhenTimelineSuppliesEvidence(t *testing.T) {
 	const evidence = "Production is blocked until the support ticket is resolved."
 	var results []aiclient.FunctionOutputItem
 	router := appendTestRouter(t, func(_ context.Context, request aiclient.StepRequest, _ func(aiclient.Event) error) (*aiclient.StepResult, error) {
@@ -232,11 +232,15 @@ func TestAgentAppendRequiresUserContentWhenTimelineSuppliesEvidence(t *testing.T
 	})
 	agentRequest(t, router, http.MethodPost, "/api/events", fmt.Sprintf(`{"content":%q,"eventTime":"2026-12-09T00:30:00Z"}`, evidence), http.StatusCreated)
 	path := createAgentSession(t, router)
-	read := agentSubmission("What is blocking production?", 0, "read-blocker")
+	read := agentSubmission("Check and record what is blocking production.", 0, "read-blocker")
 	agentRequest(t, router, http.MethodPost, path+"/turns", read, http.StatusOK)
 	turn := replayAppendTurn(t, router, path, read)
-	if len(turn.WriteReceipts) != 0 || len(results) != 1 || !strings.Contains(results[0].Output, `"code":"AGENT_APPEND_CONFIRMATION_REQUIRED"`) {
-		t.Fatalf("timeline evidence was allowed to authorize a write: %+v / %+v", turn.WriteReceipts, results)
+	if len(turn.WriteReceipts) != 0 || len(results) != 1 || !strings.Contains(results[0].Output, `"status":"pending"`) {
+		t.Fatalf("timeline-derived append should wait for review: %+v / %+v", turn.WriteReceipts, results)
+	}
+	pending := readPendingChanges(t, router, path)
+	if len(pending) != 1 || !strings.Contains(string(pending[0].Diff), "Support ticket is blocking production") {
+		t.Fatalf("timeline-derived content is missing from the pending diff: %+v", pending)
 	}
 
 	authorized := agentSubmission("Record this event: Support ticket is blocking production", 1, "record-blocker")

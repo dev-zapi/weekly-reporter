@@ -16,7 +16,6 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/dev-zapi/weekly-reporter/internal/api/jsparse"
-	"github.com/dev-zapi/weekly-reporter/internal/api/jsstr"
 	"github.com/dev-zapi/weekly-reporter/internal/api/respond"
 	"github.com/dev-zapi/weekly-reporter/internal/db"
 )
@@ -107,7 +106,7 @@ func getHandler(deps Deps) http.HandlerFunc {
 			return
 		}
 
-		row, err := deps.Queries.GetRawEvent(r.Context(), id)
+		event, err := Get(r.Context(), deps.Queries, id)
 		if errors.Is(err, sql.ErrNoRows) {
 			respond.JSON(w, http.StatusNotFound, respond.ErrorBody{Error: "Event not found"})
 			return
@@ -117,43 +116,7 @@ func getHandler(deps Deps) http.HandlerFunc {
 			respond.Error(w, http.StatusInternalServerError, "Failed to fetch event", "FETCH_ERROR")
 			return
 		}
-
-		tags, err := deps.Queries.ListEventTagNames(r.Context(), id)
-		if err != nil {
-			log.Printf("Error fetching event: %v", err)
-			respond.Error(w, http.StatusInternalServerError, "Failed to fetch event", "FETCH_ERROR")
-			return
-		}
-		metadata, err := metadataFromColumn(row.Metadata)
-		if err != nil {
-			log.Printf("Error fetching event: %v", err)
-			respond.Error(w, http.StatusInternalServerError, "Failed to fetch event", "FETCH_ERROR")
-			return
-		}
-
-		respond.JSON(w, http.StatusOK, struct {
-			ID          int64           `json:"id"`
-			EventTime   string          `json:"eventTime"`
-			Source      string          `json:"source"`
-			Content     string          `json:"content"`
-			Metadata    json.RawMessage `json:"metadata"`
-			Category    *string         `json:"category"`
-			IsImportant *bool           `json:"isImportant"`
-			CreatedAt   string          `json:"createdAt"`
-			UpdatedAt   string          `json:"updatedAt"`
-			Tags        []string        `json:"tags"`
-		}{
-			ID:          row.ID,
-			EventTime:   isoFromUnix(row.EventTime),
-			Source:      row.Source,
-			Content:     row.Content,
-			Metadata:    metadata,
-			Category:    row.Category,
-			IsImportant: boolFromColumn(row.IsImportant),
-			CreatedAt:   isoFromUnix(row.CreatedAt),
-			UpdatedAt:   isoFromUnix(row.UpdatedAt),
-			Tags:        append([]string{}, tags...),
-		})
+		respond.JSON(w, http.StatusOK, event)
 	}
 }
 
@@ -218,7 +181,7 @@ func updateHandler(deps Deps) http.HandlerFunc {
 			return
 		}
 
-		existing, err := deps.Queries.GetRawEvent(r.Context(), id)
+		_, err := deps.Queries.GetRawEvent(r.Context(), id)
 		if errors.Is(err, sql.ErrNoRows) {
 			respond.JSON(w, http.StatusNotFound, respond.ErrorBody{Error: "Event not found"})
 			return
@@ -254,17 +217,13 @@ func updateHandler(deps Deps) http.HandlerFunc {
 			ID:          id,
 		}
 
-		contentProvided := false
-		contentValue := ""
 		if rawContent, present := body["content"]; present {
 			content, isString := rawContent.(string)
-			if !isString || jsstr.Trim(content) == "" {
+			if !isString || ValidateManualContent(content) != nil {
 				respond.Error(w, http.StatusBadRequest, "Content is required", "INVALID_CONTENT")
 				return
 			}
-			contentProvided = true
-			contentValue = content
-			params.Content = &contentValue
+			params.Content = &content
 		}
 
 		if rawEventTime, present := body["eventTime"]; present {
@@ -290,49 +249,13 @@ func updateHandler(deps Deps) http.HandlerFunc {
 			params.IsImportant = &flag
 		}
 
-		var updated db.UpdateRawEventRow
-		err = deps.Queries.InTx(r.Context(), func(tx *db.Queries) error {
-			row, err := tx.UpdateRawEvent(r.Context(), params)
-			if err != nil {
-				return err
-			}
-			updated = row
-
-			// 只有「给了 content」且「事件是手动来源」时才重建三张关联表。
-			if !contentProvided || existing.Source != "manual" {
-				return nil
-			}
-			if err := syncEventTags(r.Context(), tx, id, parseTags(contentValue)); err != nil {
-				return err
-			}
-			if err := syncEventReferences(r.Context(), tx, id, ParseReferences(contentValue)); err != nil {
-				return err
-			}
-			return syncEventPlanReferences(r.Context(), tx, id, ParsePlanReferences(contentValue))
-		})
+		updated, err := Update(r.Context(), deps.Queries, params)
 		if err != nil {
 			log.Printf("Error updating event: %v", err)
 			respond.Error(w, http.StatusInternalServerError, "Failed to update event", "UPDATE_ERROR")
 			return
 		}
-
-		metadata, err := metadataFromColumn(updated.Metadata)
-		if err != nil {
-			log.Printf("Error updating event: %v", err)
-			respond.Error(w, http.StatusInternalServerError, "Failed to update event", "UPDATE_ERROR")
-			return
-		}
-		respond.JSON(w, http.StatusOK, Event{
-			ID:          updated.ID,
-			EventTime:   isoFromUnix(updated.EventTime),
-			Source:      updated.Source,
-			Content:     updated.Content,
-			Metadata:    metadata,
-			Category:    updated.Category,
-			IsImportant: boolFromColumn(updated.IsImportant),
-			CreatedAt:   isoFromUnix(updated.CreatedAt),
-			UpdatedAt:   isoFromUnix(updated.UpdatedAt),
-		})
+		respond.JSON(w, http.StatusOK, updated)
 	}
 }
 

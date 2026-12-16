@@ -8,6 +8,23 @@ import (
 	"encoding/json"
 )
 
+type AgentPendingChange struct {
+	ID         int64   `json:"id"`
+	TurnID     int64   `json:"turn_id"`
+	Operation  string  `json:"operation"`
+	ParamsJson string  `json:"params_json"`
+	Reason     string  `json:"reason"`
+	SourceJson string  `json:"source_json"`
+	Target     string  `json:"target"`
+	Version    string  `json:"version"`
+	BeforeJson string  `json:"before_json"`
+	DiffJson   string  `json:"diff_json"`
+	Status     string  `json:"status"`
+	ResultJson *string `json:"result_json"`
+	CreatedAt  int64   `json:"created_at"`
+	ResolvedAt *int64  `json:"resolved_at"`
+}
+
 type AgentSession struct {
 	ID           int64  `json:"id"`
 	Title        string `json:"title"`

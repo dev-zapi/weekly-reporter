@@ -33,9 +33,9 @@ func Mount(r chi.Router, deps Deps) {
 	r.Post("/tags/rename", renameHandler(deps))
 }
 
-// tagCount 是 GET /api/tags 的元素形状：SELECT 别名 name/count（listTagsWithCounts
+// TagCount 是 GET /api/tags 的元素形状：SELECT 别名 name/count（listTagsWithCounts
 // 的 select 投影），不是列名。
-type tagCount struct {
+type TagCount struct {
 	Name  string `json:"name"`
 	Count int64  `json:"count"`
 }
@@ -44,22 +44,29 @@ type tagCount struct {
 // 按 name 升序（SQLite BINARY 排序，与 drizzle 的 asc() 一致）。
 func listHandler(deps Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		rows, err := deps.Queries.ListTagsWithCounts(r.Context())
+		tags, err := List(r.Context(), deps.Queries)
 		if err != nil {
 			log.Printf("Error fetching tags: %v", err)
 			respond.Error(w, http.StatusInternalServerError, "Failed to fetch tags", "FETCH_ERROR")
 			return
 		}
 
-		// 空结果必须是 [] 而不是 null（客户端直接 map）。
-		tags := make([]tagCount, 0, len(rows))
-		for _, row := range rows {
-			tags = append(tags, tagCount{Name: row.Name, Count: row.TagCount})
-		}
 		respond.JSON(w, http.StatusOK, struct {
-			Tags []tagCount `json:"tags"`
+			Tags []TagCount `json:"tags"`
 		}{Tags: tags})
 	}
+}
+
+func List(ctx context.Context, queries *db.Queries) ([]TagCount, error) {
+	rows, err := queries.ListTagsWithCounts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	tags := make([]TagCount, 0, len(rows))
+	for _, row := range rows {
+		tags = append(tags, TagCount{Name: row.Name, Count: row.TagCount})
+	}
+	return tags, nil
 }
 
 // deleteHandler 复刻 DELETE：`name` 缺失或不合字符集 → 400 INVALID_TAG_NAME，
@@ -72,7 +79,7 @@ func deleteHandler(deps Deps) http.HandlerFunc {
 			return
 		}
 
-		removed, err := removeTagGlobally(r.Context(), deps.Queries, name)
+		removed, err := Remove(r.Context(), deps.Queries, name)
 		if err != nil {
 			log.Printf("Error removing tag: %v", err)
 			respond.Error(w, http.StatusInternalServerError, "Failed to remove tag", "DELETE_ERROR")
@@ -106,7 +113,7 @@ func renameHandler(deps Deps) http.HandlerFunc {
 			return
 		}
 
-		result, err := renameTagGlobally(r.Context(), deps.Queries, from, to)
+		result, err := Rename(r.Context(), deps.Queries, from, to)
 		if err != nil {
 			log.Printf("Error renaming tag: %v", err)
 			respond.Error(w, http.StatusInternalServerError, "Failed to rename tag", "RENAME_ERROR")
@@ -119,12 +126,12 @@ func renameHandler(deps Deps) http.HandlerFunc {
 	}
 }
 
-// removeTagGlobally 复刻 src/lib/tags/db.ts 的 removeTagGlobally：
+// Remove 复刻 src/lib/tags/db.ts 的 removeTagGlobally：
 // 一个事务里读出带该 tag 的事件 → 逐个改写内容 → 删关联行，返回「带该 tag 的
 // 事件数」（不是被改写的事件数：内容里可能已经不含该 tag 文本）。
-func removeTagGlobally(ctx context.Context, q *db.Queries, tagName string) (int64, error) {
+func Remove(ctx context.Context, q *db.Queries, tagName string) (int64, error) {
 	var removed int64
-	err := q.InTx(ctx, func(tx *db.Queries) error {
+	err := q.InImmediateTx(ctx, func(tx *db.Queries) error {
 		// route.ts 先看关联表里有没有行：没有就直接返回 0（连内容都不扫）。
 		affected, err := tx.CountEventTagsByTagName(ctx, tagName)
 		if err != nil {
@@ -164,13 +171,13 @@ func removeTagGlobally(ctx context.Context, q *db.Queries, tagName string) (int6
 	return removed, nil
 }
 
-// renameResult 是 {eventsUpdated, merged} 的服务端形状。
-type renameResult struct {
-	EventsUpdated int64
-	Merged        bool
+// RenameResult 是 {eventsUpdated, merged} 的服务端形状。
+type RenameResult struct {
+	EventsUpdated int64 `json:"eventsUpdated"`
+	Merged        bool  `json:"merged"`
 }
 
-// renameTagGlobally 复刻 src/lib/tags/db.ts 的 renameTagGlobally：
+// Rename 复刻 src/lib/tags/db.ts 的 renameTagGlobally：
 //
 //   - merged 指「有事件本来就带着新名字」，那些事件上的旧行是删而不是改；
 //   - eventsUpdated 是「原来带旧名字的事件数」；
@@ -179,9 +186,9 @@ type renameResult struct {
 // 关联表的两次写（删重叠行、改其余行）与 drizzle 版本的分支等价，但不需要把
 // id 列表用 IN (…) 拼回 SQL：DeleteOverlappingEventTags / RenameEventTags 用
 // 子查询表达同一语义。
-func renameTagGlobally(ctx context.Context, q *db.Queries, oldName, newName string) (renameResult, error) {
-	var result renameResult
-	err := q.InTx(ctx, func(tx *db.Queries) error {
+func Rename(ctx context.Context, q *db.Queries, oldName, newName string) (RenameResult, error) {
+	var result RenameResult
+	err := q.InImmediateTx(ctx, func(tx *db.Queries) error {
 		oldCount, err := tx.CountEventTagsByTagName(ctx, oldName)
 		if err != nil {
 			return err
@@ -235,11 +242,11 @@ func renameTagGlobally(ctx context.Context, q *db.Queries, oldName, newName stri
 		}
 
 		// merged 只表示「重叠集合非空」——即目标 tag 已经存在于某些事件上。
-		result = renameResult{EventsUpdated: int64(len(events)), Merged: overlap > 0}
+		result = RenameResult{EventsUpdated: int64(len(events)), Merged: overlap > 0}
 		return nil
 	})
 	if err != nil {
-		return renameResult{}, err
+		return RenameResult{}, err
 	}
 	return result, nil
 }

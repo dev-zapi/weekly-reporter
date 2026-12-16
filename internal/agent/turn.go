@@ -21,10 +21,11 @@ const (
 
 type StreamEvent struct {
 	engine.WireEvent
-	Receipt         *ReadReceipt     `json:"receipt,omitempty"`
-	ModelParameters *ModelParameters `json:"modelParameters,omitempty"`
-	WriteReceipt    *WriteReceipt    `json:"writeReceipt,omitempty"`
-	ErrorCode       string           `json:"errorCode,omitempty"`
+	Receipt         *ReadReceipt      `json:"receipt,omitempty"`
+	ModelParameters *ModelParameters  `json:"modelParameters,omitempty"`
+	WriteReceipt    *WriteReceipt     `json:"writeReceipt,omitempty"`
+	PendingChange   *PendingChangeRef `json:"pendingChange,omitempty"`
+	ErrorCode       string            `json:"errorCode,omitempty"`
 }
 
 func (s *Service) RunTurn(prepared PreparedTurn, emit func(StreamEvent) error) {
@@ -97,14 +98,14 @@ func (s *Service) runModel(prepared PreparedTurn, turn *Turn, emit func(StreamEv
 		". Request time: " + prepared.requestTime.Format(time.RFC3339) +
 		". The work week is Sunday through Friday, with Saturday assigned to the next work week."
 	budget := modelInputBudget(maxOutputTokens)
-	history, size, timelineEvidence, err := s.transcript(ctx, prepared.sessionID, turn.Sequence, len(system), turn.Message, budget)
+	history, size, evidence, err := s.transcript(ctx, prepared.sessionID, turn.Sequence, len(system), turn.Message, budget)
 	if errors.Is(err, errContextLimit) {
 		return ptr(contextLimitMessage), nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	model := s.provider(prepared.model, []aiclient.Tool{eventTool}, aiclient.WithReplayOutputItems(true))
+	model := s.provider(prepared.model, agentTools, aiclient.WithReplayOutputItems(true))
 	request := aiclient.StepRequest{
 		System: system, Messages: history, MaxOutputTokens: maxOutputTokens, OmitTemperature: true,
 	}
@@ -176,10 +177,13 @@ func (s *Service) runModel(prepared PreparedTurn, turn *Turn, emit func(StreamEv
 			}
 			step.Tools = append(step.Tools, ToolRecord{ID: call.ID, Name: call.Name, Input: call.Input})
 			record := &step.Tools[len(step.Tools)-1]
-			if err := s.runEventTool(ctx, prepared, turn, record, timelineEvidence, save); err != nil {
+			if err := s.runTool(ctx, prepared, turn, record, evidence, save); err != nil {
 				return nil, err
 			}
-			if record.WriteReceiptID == 0 {
+			if read := record.untrustedRead(turn.ID); read != nil {
+				evidence = read
+			}
+			if record.WriteReceiptID == 0 && record.PendingChange == nil {
 				if err := save(s.queries); err != nil {
 					return nil, err
 				}
@@ -189,7 +193,7 @@ func (s *Service) runModel(prepared PreparedTurn, turn *Turn, emit func(StreamEv
 			outputs = append(outputs, aiclient.FunctionOutputItem{CallID: call.ID, Name: call.Name, Output: output})
 			if err := emit(StreamEvent{
 				WireEvent: engine.WireEvent{Type: "tool-result", ToolName: &call.Name, ToolCallID: &call.ID},
-				Receipt:   record.Receipt, WriteReceipt: record.writeReceipt, ErrorCode: record.ErrorCode,
+				Receipt:   record.Receipt, WriteReceipt: record.writeReceipt, PendingChange: record.PendingChange, ErrorCode: record.ErrorCode,
 			}); err != nil {
 				return nil, err
 			}
@@ -207,6 +211,10 @@ func (s *Service) runModel(prepared PreparedTurn, turn *Turn, emit func(StreamEv
 func (record ToolRecord) output() string {
 	if record.writeReceipt != nil {
 		raw, _ := json.Marshal(record.writeReceipt)
+		return string(raw)
+	}
+	if record.PendingChange != nil {
+		raw, _ := json.Marshal(record.PendingChange)
 		return string(raw)
 	}
 	if record.Receipt != nil {

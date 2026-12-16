@@ -24,28 +24,30 @@ var errContextLimit = errors.New("Agent transcript exceeds input budget")
 func modelInputBudget(outputTokens int) int {
 	// For models with an unknown tokenizer, budget one token per UTF-8 byte
 	// and reserve space for the output, registered schema, and framing.
-	tools, _ := json.Marshal([]aiclient.Tool{eventTool})
+	tools, _ := json.Marshal(agentTools)
 	return conservativeContextWindow - outputTokens - contextSafetyMargin - len(tools)
 }
 
-func (s *Service) transcript(ctx context.Context, sessionID, sequence int64, systemBytes int, message string, budget int) ([]aiclient.TranscriptMessage, int, bool, error) {
+func (s *Service) transcript(ctx context.Context, sessionID, sequence int64, systemBytes int, message string, budget int) ([]aiclient.TranscriptMessage, int, *ChangeEvidence, error) {
 	size := systemBytes + len(message) + 2*messageOverhead
 	batches := [][]aiclient.TranscriptMessage{}
 	compacting := false
-	timelineEvidence := false
+	var evidence *ChangeEvidence
 	for {
 		rows, err := s.queries.ListAgentTurns(ctx, db.ListAgentTurnsParams{
 			SessionID: sessionID, BeforeSequence: sequence, PageSize: historyPageSize,
 		})
 		if err != nil {
-			return nil, 0, false, err
+			return nil, 0, nil, err
 		}
 		for _, row := range rows {
 			turn, err := loadTurn(ctx, s.queries, row)
 			if err != nil {
-				return nil, 0, false, err
+				return nil, 0, nil, err
 			}
-			timelineEvidence = timelineEvidence || turn.hasTimelineEvidence()
+			if evidence == nil {
+				evidence = turn.latestUntrustedRead()
+			}
 			var batch []aiclient.TranscriptMessage
 			var batchSize int
 			if !compacting {
@@ -56,7 +58,7 @@ func (s *Service) transcript(ctx context.Context, sessionID, sequence int64, sys
 				batch, batchSize = turn.compactTranscript()
 			}
 			if size+batchSize > budget {
-				return nil, 0, false, errContextLimit
+				return nil, 0, nil, errContextLimit
 			}
 			batches = append(batches, batch)
 			size += batchSize
@@ -69,7 +71,7 @@ func (s *Service) transcript(ctx context.Context, sessionID, sequence int64, sys
 	slices.Reverse(batches)
 	history := slices.Concat(batches...)
 	history = append(history, aiclient.TranscriptMessage{Role: "user", Text: message})
-	return history, size, timelineEvidence, nil
+	return history, size, evidence, nil
 }
 
 func (turn Turn) transcript() ([]aiclient.TranscriptMessage, int) {
@@ -118,6 +120,7 @@ func (turn Turn) compactTranscript() ([]aiclient.TranscriptMessage, int) {
 				continue
 			}
 			receipt := *record.Receipt
+			receipt.Result = nil
 			receipt.Events = slices.Clone(receipt.Events)
 			for k := range receipt.Events {
 				receipt.Events[k].Content = ""

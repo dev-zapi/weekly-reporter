@@ -15,6 +15,7 @@ import {
   readTurnStream, sessionJSON, SessionRequestError, sessionResponse,
   type History, type ReadReceipt, type Session, type SessionEdit, type SessionPage, type StreamEvent, type Submission, type Turn, type TurnModelParameters, type WriteReceipt,
 } from './api'
+import { PendingChanges } from './pending-changes'
 import styles from './workspace.module.css'
 
 type SessionFilter = 'active' | 'archived'
@@ -146,6 +147,7 @@ type LiveTurn = {
   texts: string[]
   receipts: ReadReceipt[]
   writeReceipts: WriteReceipt[]
+  pendingChanges: number
   activity: string
 }
 
@@ -293,7 +295,7 @@ function Conversation({ path, onSession, onDelete }: {
     const request = new AbortController()
     controller.current = request
     setError('')
-    setLive({ message, texts: [], receipts: [], writeReceipts: [], activity: 'Connecting' })
+    setLive({ message, texts: [], receipts: [], writeReceipts: [], pendingChanges: 0, activity: 'Connecting' })
 
     let accepted = false
     const acknowledge = () => {
@@ -514,6 +516,13 @@ function Conversation({ path, onSession, onDelete }: {
         </Dialog>
       </WorkbenchLayout.Primary>
       <WorkbenchLayout.Rail className={styles.reads} label="Read receipts">
+        {history && (
+          <PendingChanges
+            path={path}
+            refreshKey={`${history.session.version}:${latest?.status}:${live?.pendingChanges ?? 0}`}
+            disabled={running || history.session.archived}
+          />
+        )}
         <h2>Read receipts</h2>
         {receipts.length === 0 && <p className={styles.status}>Timeline reads will appear here.</p>}
         {receipts.map(({ key, receipt }) => <Receipt key={key} value={receipt} />)}
@@ -544,6 +553,7 @@ function updateLiveTurn(turn: LiveTurn, event: StreamEvent): LiveTurn {
     case 'tool-call':
       return { ...turn, activity: 'Using a tool' }
     case 'tool-result': {
+      if (event.pendingChange) return { ...turn, pendingChanges: turn.pendingChanges + 1 }
       const write = event.writeReceipt
       if (write && !turn.writeReceipts.some((receipt) => receipt.id === write.id)) {
         return { ...turn, writeReceipts: [...turn.writeReceipts, write] }
@@ -587,6 +597,14 @@ function Message({ speaker, text }: { speaker: 'You' | 'Agent'; text: string }) 
 }
 
 function Receipt({ value }: { value: ReadReceipt }) {
+  if (!value.query) {
+    return (
+      <details className={styles.receipt}>
+        <summary><span>{value.operation}</span><span>{value.source}</span></summary>
+        <pre className={styles.readResult}>{JSON.stringify(value.result, null, 2)}</pre>
+      </details>
+    )
+  }
   const { query, events, hasMore } = value
   const dates = query.startDate === query.endDate ? query.startDate : `${query.startDate} – ${query.endDate}`
   return (

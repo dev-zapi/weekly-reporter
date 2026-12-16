@@ -245,3 +245,67 @@ test('records a manual event and undoes it from a recovered write receipt', asyn
   await expect(receipts.getByText('Undone', { exact: true })).toBeVisible()
   await expect(receipts.getByRole('button', { name: 'Undo', exact: true })).toHaveCount(0)
 })
+
+test('reviews a batch of event and tag changes and keeps discard and confirmation receipts', async ({ page, request }) => {
+  const config = await request.put('/api/settings/ai', {
+    data: { protocol: 'openai-compatible', apiUrl: SCRIPTED_AI_URL, apiKey: 'e2e-scripted', model: 'e2e-scripted' },
+  })
+  expect(config.ok()).toBeTruthy()
+  const created = await Promise.all([
+    request.post('/api/events', { data: { content: 'Initial test deployment' } }),
+    request.post('/api/events', { data: { content: 'Reviewed rollback #pendingTest' } }),
+    request.post('/api/events', { data: { content: 'Keep this event' } }),
+  ])
+  const [event, tagged, kept] = await Promise.all(created.map(async (response) => {
+    expect(response.ok()).toBeTruthy()
+    return await response.json() as { id: number }
+  }))
+
+  try {
+    await page.goto('/agent')
+    await page.getByRole('button', { name: 'New session' }).click()
+    await page.getByRole('textbox', { name: 'Message' }).fill(scriptedInstruction('Propose the release edits and the event deletion.', {
+      steps: [
+        { kind: 'stream', toolCalls: [
+          { name: 'events', arguments: { operation: 'update', params: { id: event.id, content: 'Deployment verified' }, reason: 'Update the release outcome.' } },
+          { name: 'tags', arguments: { operation: 'rename', params: { from: 'pendingTest', to: 'testedRelease' }, reason: 'Use the release tag.' } },
+          { name: 'events', arguments: { operation: 'delete', params: { id: kept.id }, reason: 'Review the candidate for deletion.' } },
+        ] },
+        { kind: 'stream', text: 'The changes are ready for review.', requiredToolOutput: ['events.update', 'tags.rename', 'events.delete'] },
+      ],
+    }))
+    await page.getByRole('button', { name: 'Send', exact: true }).click()
+    await expect(page.getByText('The changes are ready for review.')).toBeVisible()
+
+    const pending = page.getByRole('region', { name: 'Pending changes' })
+    await expect(pending).toBeVisible()
+    await pending.getByText(`Event #${event.id}`, { exact: true }).click()
+    await expect(pending.getByText('Initial test deployment', { exact: true })).toBeVisible()
+    await expect(pending.getByText('Deployment verified', { exact: true })).toBeVisible()
+    const before = await request.get(`/api/events/${event.id}`)
+    expect(await before.json()).toMatchObject({ content: 'Initial test deployment' })
+
+    await page.reload()
+    await pending.getByText(`Event #${event.id}`, { exact: true }).click()
+    await pending.getByText('#pendingTest → #testedRelease', { exact: true }).click()
+    await pending.getByText(`Event #${kept.id}`, { exact: true }).click()
+    await pending.getByRole('button', { name: `Discard Event #${kept.id}`, exact: true }).click()
+    await pending.getByRole('checkbox', { name: `Select Event #${event.id}`, exact: true }).check()
+    await pending.getByRole('checkbox', { name: 'Select #pendingTest → #testedRelease', exact: true }).check()
+    await pending.getByRole('button', { name: 'Confirm selected (2)', exact: true }).click()
+
+    const receipts = page.getByText('Change receipts', { exact: true })
+    await receipts.click()
+    await expect(page.getByRole('region', { name: 'Pending changes' }).getByText('Confirmed', { exact: true })).toHaveCount(2)
+    await expect(pending.getByText('Discarded', { exact: true })).toBeVisible()
+
+    const eventAfter = await request.get(`/api/events/${event.id}`)
+    const tagAfter = await request.get(`/api/events/${tagged.id}`)
+    const keptAfter = await request.get(`/api/events/${kept.id}`)
+    expect(await eventAfter.json()).toMatchObject({ content: 'Deployment verified' })
+    expect(await tagAfter.json()).toMatchObject({ tags: ['testedRelease'] })
+    expect(await keptAfter.json()).toMatchObject({ content: 'Keep this event' })
+  } finally {
+    await request.delete('/api/e2e/fixtures', { data: { eventIds: [event.id, tagged.id, kept.id] } })
+  }
+})

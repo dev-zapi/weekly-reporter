@@ -54,11 +54,24 @@ func loadTurn(ctx context.Context, queries *db.Queries, row db.AgentTurn) (Turn,
 		return turn, err
 	}
 	var writes []*ToolRecord
+	changes := map[int64]*PendingChangeRef{}
 	for i := range turn.Steps {
 		for j := range turn.Steps[i].Tools {
 			record := &turn.Steps[i].Tools[j]
 			if record.WriteReceiptID != 0 {
 				writes = append(writes, record)
+			}
+			if record.PendingChange != nil {
+				id := record.PendingChange.ID
+				if changes[id] == nil {
+					saved, err := queries.GetSessionAgentPendingChange(ctx, db.GetSessionAgentPendingChangeParams{ID: id, SessionID: row.SessionID})
+					if err != nil {
+						return Turn{}, err
+					}
+					reference := pendingChangeRef(saved)
+					changes[id] = &reference
+				}
+				record.PendingChange = changes[id]
 			}
 		}
 	}
@@ -89,45 +102,9 @@ type manualEventParams struct {
 	EventTime *string `json:"eventTime"`
 }
 
-func (s *Service) runEventTool(
-	ctx context.Context, prepared PreparedTurn, turn *Turn, record *ToolRecord,
-	timelineEvidence bool, save func(*db.Queries) error,
-) error {
-	if record.Name != eventTool.Name {
-		record.Error = fmt.Sprintf("unknown tool %q", record.Name)
-		return nil
-	}
-	var input struct {
-		Operation string          `json:"operation"`
-		Params    json.RawMessage `json:"params"`
-		Reason    string          `json:"reason"`
-	}
-	if err := decodeObject(record.Input, &input); err != nil {
-		record.Error = fmt.Sprintf("invalid events arguments: %v", err)
-		return nil
-	}
-	switch input.Operation {
-	case "list":
-		if input.Reason != "" {
-			record.Error = "events.list accepts only operation and params"
-			return nil
-		}
-		receipt, err := s.readTimeline(ctx, input.Params, prepared.requestTime)
-		if err != nil {
-			record.Error = err.Error()
-		}
-		record.Receipt = receipt
-	case "create":
-		return s.appendManualEvent(ctx, prepared.sessionID, turn, record, input.Params, input.Reason, timelineEvidence, save)
-	default:
-		record.Error = "events supports operation list or create"
-	}
-	return nil
-}
-
 func (s *Service) appendManualEvent(
-	ctx context.Context, sessionID int64, turn *Turn, record *ToolRecord,
-	raw json.RawMessage, reason string, timelineEvidence bool, save func(*db.Queries) error,
+	ctx context.Context, prepared PreparedTurn, turn *Turn, record *ToolRecord,
+	raw json.RawMessage, reason string, evidence *ChangeEvidence, save func(*db.Queries) error,
 ) error {
 	var params *manualEventParams
 	reason = strings.TrimSpace(reason)
@@ -167,6 +144,27 @@ func (s *Service) appendManualEvent(
 		record.WriteReceiptID = receipt.ID
 		record.writeReceipt = &receipt
 	}
+	userMessage := strings.Join(strings.Fields(turn.Message), " ")
+	contentFromUser := strings.Contains(userMessage, strings.Join(strings.Fields(params.Content), " "))
+	timeFromUser := params.EventTime == nil || strings.Contains(userMessage, *params.EventTime)
+	if evidence != nil && (!contentFromUser || !timeFromUser) {
+		// A retry after a read still returns an append that already succeeded.
+		existing, err := s.queries.FindAgentWriteReceipt(ctx, key)
+		if err == nil {
+			useReceipt(existing)
+			return save(s.queries)
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		// Bind the effective time to this request while review is pending.
+		if eventSeconds == nil {
+			eventTime = prepared.requestTime
+		}
+		return s.proposeChange(ctx, prepared.sessionID, turn, record, eventCreateOperation,
+			eventCreateParams{Content: params.Content, EventTime: eventTime.Unix()}, reason, evidence, save)
+	}
+
 	err := s.queries.InImmediateTx(ctx, func(tx *db.Queries) error {
 		row, err := tx.FindAgentWriteReceipt(ctx, key)
 		if err == nil {
@@ -176,14 +174,7 @@ func (s *Service) appendManualEvent(
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		// Ground writes in the user's own text after the model has seen timeline evidence.
-		if (timelineEvidence || turn.hasTimelineEvidence()) &&
-			!strings.Contains(strings.Join(strings.Fields(turn.Message), " "), strings.Join(strings.Fields(params.Content), " ")) {
-			record.ErrorCode = "AGENT_APPEND_CONFIRMATION_REQUIRED"
-			record.Error = "This event uses timeline evidence. Ask the user to provide the event content and references explicitly before recording it."
-			return nil
-		}
-		source, err := tx.GetAgentTurn(ctx, db.GetAgentTurnParams{SessionID: sessionID, ID: turn.ID})
+		source, err := tx.GetAgentTurn(ctx, db.GetAgentTurnParams{SessionID: prepared.sessionID, ID: turn.ID})
 		if err != nil {
 			return err
 		}
@@ -245,15 +236,23 @@ func (s *Service) appendManualEvent(
 	}
 }
 
-func (turn Turn) hasTimelineEvidence() bool {
-	for _, step := range turn.Steps {
-		for _, tool := range step.Tools {
-			if tool.Receipt != nil && len(tool.Receipt.Events) > 0 {
-				return true
+func (turn Turn) latestUntrustedRead() *ChangeEvidence {
+	for i := len(turn.Steps) - 1; i >= 0; i-- {
+		tools := turn.Steps[i].Tools
+		for j := len(tools) - 1; j >= 0; j-- {
+			if evidence := tools[j].untrustedRead(turn.ID); evidence != nil {
+				return evidence
 			}
 		}
 	}
-	return false
+	return nil
+}
+
+func (tool ToolRecord) untrustedRead(turnID int64) *ChangeEvidence {
+	if tool.Receipt != nil && (len(tool.Receipt.Events) > 0 || tool.Receipt.Untrusted) {
+		return &ChangeEvidence{TurnID: turnID, ToolCallID: tool.ID, Operation: tool.Receipt.Operation}
+	}
+	return nil
 }
 
 func (s *Service) UndoWriteReceipt(ctx context.Context, sessionID, receiptID int64) (WriteReceipt, error) {

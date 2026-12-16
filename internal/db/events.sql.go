@@ -260,6 +260,56 @@ func (q *Queries) ListCollectSourcesForAliases(ctx context.Context) ([]ListColle
 	return items, nil
 }
 
+const listEventChangeLinks = `-- name: ListEventChangeLinks :many
+SELECT kind, linked_id FROM (
+  SELECT 'Event references' AS kind, event_references.referenced_event_id AS linked_id
+  FROM event_references WHERE event_references.event_id = ?1
+  UNION ALL
+  SELECT 'Referring events', event_references.event_id
+  FROM event_references WHERE event_references.referenced_event_id = ?1
+  UNION ALL
+  SELECT 'Plan item references', event_plan_references.plan_item_id
+  FROM event_plan_references WHERE event_plan_references.event_id = ?1
+  UNION ALL
+  SELECT 'Referring comments', comment_references.comment_id
+  FROM comment_references WHERE comment_references.referenced_event_id = ?1
+  UNION ALL
+  SELECT 'Referring annotations', report_annotation_references.annotation_id
+  FROM report_annotation_references WHERE report_annotation_references.referenced_event_id = ?1
+  UNION ALL
+  SELECT 'Referring annotation replies', report_annotation_reply_references.reply_id
+  FROM report_annotation_reply_references WHERE report_annotation_reply_references.referenced_event_id = ?1
+) ORDER BY kind, linked_id
+`
+
+type ListEventChangeLinksRow struct {
+	Kind     string `json:"kind"`
+	LinkedID int64  `json:"linked_id"`
+}
+
+func (q *Queries) ListEventChangeLinks(ctx context.Context, id int64) ([]ListEventChangeLinksRow, error) {
+	rows, err := q.db.QueryContext(ctx, listEventChangeLinks, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListEventChangeLinksRow{}
+	for rows.Next() {
+		var i ListEventChangeLinksRow
+		if err := rows.Scan(&i.Kind, &i.LinkedID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listEventTagNames = `-- name: ListEventTagNames :many
 SELECT tag_name FROM event_tags WHERE event_id = ?
 `

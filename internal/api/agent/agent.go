@@ -32,6 +32,10 @@ func Mount(r chi.Router, queries *db.Queries, provider engine.ProviderFactory) {
 		r.Get("/agent/sessions/{sessionID}/turns/{turnID}", h.turn)
 		r.Post("/agent/sessions/{sessionID}/turns/{turnID}/stop", h.stop)
 		r.Post("/agent/sessions/{sessionID}/write-receipts/{receiptID}/undo", h.undoWriteReceipt)
+		r.Get("/agent/sessions/{sessionID}/pending-changes", h.listChanges)
+		r.Get("/agent/sessions/{sessionID}/pending-changes/{changeID}", h.getChange)
+		r.Post("/agent/sessions/{sessionID}/pending-changes/confirm", h.confirmChanges)
+		r.Post("/agent/sessions/{sessionID}/pending-changes/{changeID}/discard", h.discardChange)
 	})
 }
 

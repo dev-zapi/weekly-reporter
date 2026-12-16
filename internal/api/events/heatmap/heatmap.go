@@ -3,6 +3,7 @@
 package heatmap
 
 import (
+	"context"
 	"log"
 	"net/http"
 	"sort"
@@ -41,8 +42,8 @@ const (
 // 越界时 new Date() 是 Invalid Date，绑进查询的 NaN 让 gte 恒不成立（零行）。
 const jsMaxDays = int64(100_000_000)
 
-// day 是响应 data 数组的一项。
-type day struct {
+// Day 是响应 data 数组的一项。
+type Day struct {
 	Date  string `json:"date"`
 	Count int64  `json:"count"`
 }
@@ -74,36 +75,37 @@ func getHandler(deps Deps) http.HandlerFunc {
 
 		days := parseDays(r.URL.Query().Get("days"))
 
-		cutoff, ok := cutoffSeconds(time.Now(), days, loc)
-		var times []int64
-		if ok {
-			var err error
-			times, err = deps.Queries.ListHeatmapEventTimes(r.Context(), cutoff)
-			if err != nil {
-				log.Printf("Error fetching heatmap data: %v", err)
-				respond.Error(w, http.StatusInternalServerError, "Failed to fetch heatmap data", "FETCH_ERROR")
-				return
-			}
+		data, err := Get(r.Context(), deps.Queries, time.Now(), days, loc)
+		if err != nil {
+			log.Printf("Error fetching heatmap data: %v", err)
+			respond.Error(w, http.StatusInternalServerError, "Failed to fetch heatmap data", "FETCH_ERROR")
+			return
 		}
-
-		counts := make(map[string]int64, len(times))
-		for _, sec := range times {
-			counts[dayKey(sec, loc)]++
-		}
-
-		// 空结果必须是 [] 而不是 null（客户端直接对 data 做数组操作）。
-		data := make([]day, 0, len(counts))
-		for date, count := range counts {
-			data = append(data, day{Date: date, Count: count})
-		}
-		// route.ts 的 sort((a, b) => b.date.localeCompare(a.date))：键是定宽
-		// YYYY-MM-DD，ICU 排序与字节排序一致，所以这里直接比字符串降序。
-		sort.Slice(data, func(i, j int) bool { return data[i].Date > data[j].Date })
-
 		respond.JSON(w, http.StatusOK, struct {
-			Data []day `json:"data"`
+			Data []Day `json:"data"`
 		}{Data: data})
 	}
+}
+
+func Get(ctx context.Context, queries *db.Queries, now time.Time, days int64, location *time.Location) ([]Day, error) {
+	cutoff, ok := cutoffSeconds(now, days, location)
+	if !ok {
+		return []Day{}, nil
+	}
+	times, err := queries.ListHeatmapEventTimes(ctx, cutoff)
+	if err != nil {
+		return nil, err
+	}
+	counts := make(map[string]int64, len(times))
+	for _, sec := range times {
+		counts[dayKey(sec, location)]++
+	}
+	data := make([]Day, 0, len(counts))
+	for date, count := range counts {
+		data = append(data, Day{Date: date, Count: count})
+	}
+	sort.Slice(data, func(i, j int) bool { return data[i].Date > data[j].Date })
+	return data, nil
 }
 
 // parseDays 复刻
