@@ -403,14 +403,14 @@ func TestVerifyLedgerFailsClosed(t *testing.T) {
 
 // ---------------------------------------------------------------- corpus
 
-// 真实语料必须冻结在 41 条，结构自洽（dialect/idx/tag/文件齐全）。
+// 真实语料必须保留 41 条冻结基线，结构自洽（dialect/idx/tag/文件齐全）。
 func TestEmbeddedCorpusFrozenHead(t *testing.T) {
 	corpus, err := migrate.DefaultCorpus()
 	if err != nil {
 		t.Fatalf("DefaultCorpus: %v", err)
 	}
-	if n := corpus.Len(); n != 41 {
-		t.Fatalf("冻结头部应为 41 条，实际 %d", n)
+	if n := corpus.Len(); n < 41 {
+		t.Fatalf("冻结基线应至少含 41 条，实际 %d", n)
 	}
 	if corpus.Dialect() != "sqlite" {
 		t.Fatalf("dialect 应为 sqlite，实际 %q", corpus.Dialect())
@@ -447,5 +447,73 @@ func TestVerifyLedgerAcceptsProductionQuirks(t *testing.T) {
 	}
 	if err := corpus.VerifyLedger(context.Background(), db); err != nil {
 		t.Fatalf("生产形状的账本应通过校验: %v", err)
+	}
+}
+
+func TestFinalRevisionMigrationBackfillsOnlyExistingFinals(t *testing.T) {
+	ctx := context.Background()
+	db := newDB(t)
+	full, err := migrate.DefaultCorpus()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var whens []int64
+	var tags []string
+	baselineSQL := make(map[string]string)
+	for _, entry := range full.Entries()[:41] {
+		whens = append(whens, entry.When)
+		tags = append(tags, entry.Tag)
+		baselineSQL[entry.Tag] = string(entry.SQL)
+	}
+	baseline := testCorpus(t, whens, tags, baselineSQL)
+	if _, err := baseline.Migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`
+		INSERT INTO reports (id, title, content, week_start, week_end, created_at, updated_at)
+		VALUES (1, 'Modern', 'Personal source', '2026-07-05', '2026-07-10', 0, 0),
+		       (2, 'Legacy', 'Legacy final', '2026-07-12', '2026-07-17', 0, 0),
+		       (3, 'Empty legacy', '', '2026-07-19', '2026-07-24', 0, 0),
+		       (4, 'Empty variant', '', '2026-07-26', '2026-07-31', 0, 0);
+		INSERT INTO report_variants (id, report_id, variant, source_draft, final_content, final_status, created_at, updated_at)
+		VALUES (1, 1, 'leadership', '', 'Existing stale final', 'stale', 0, 0),
+		       (2, 1, 'personal', '', NULL, 'none', 0, 0),
+		       (3, 4, 'personal', '', '', 'current', 0, 0),
+		       (4, 4, 'leadership', '', 'Unaccepted preview', 'none', 0, 0);
+	`); err != nil {
+		t.Fatal(err)
+	}
+
+	applied, err := full.Migrate(ctx, db)
+	if err != nil || applied != full.Len()-baseline.Len() {
+		t.Fatalf("apply appended migrations: count %d, error %v", applied, err)
+	}
+	for _, rows := range []struct {
+		query string
+		want  []int
+	}{
+		{"SELECT final_revision FROM report_variants ORDER BY id", []int{1, 0, 0, 0}},
+		{"SELECT legacy_final_revision FROM reports ORDER BY id", []int{0, 1, 0, 0}},
+	} {
+		results, err := db.Query(rows.query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range rows.want {
+			var got int
+			if !results.Next() {
+				t.Fatalf("%s returned too few rows: %v", rows.query, results.Err())
+			}
+			if err := results.Scan(&got); err != nil || got != want {
+				t.Fatalf("%s got %d, want %d (%v)", rows.query, got, want, err)
+			}
+		}
+		if results.Next() || results.Err() != nil {
+			t.Fatalf("%s returned unexpected rows: %v", rows.query, results.Err())
+		}
+		if err := results.Close(); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

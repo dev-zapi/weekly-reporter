@@ -104,10 +104,3 @@ SELECT id FROM generation_query_snapshots
 WHERE session_id = ? AND tool_name = ?
 ORDER BY id DESC
 LIMIT 1;
-
--- Accept-proposal variant rewrite (service.ts acceptGenerationProposal).
--- name: UpdateReportVariantAcceptedForGenerationEngine :exec
-UPDATE report_variants
-SET final_content = ?, final_status = 'current', template_id = ?, template_name = ?,
-    template_content = ?, ai_style = ?, accepted_proposal_id = ?, updated_at = ?
-WHERE id = ?;

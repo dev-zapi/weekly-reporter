@@ -193,3 +193,35 @@ test.describe('body-cap rail — report detail', () => {
     }
   })
 })
+
+test('editing a final after another save requires reviewing the latest version', async ({ page, request }) => {
+  const reportId = await seedReport(request)
+  try {
+    await openContent(page, reportId, true)
+    await page.getByRole('tab', { name: 'Edit final' }).click()
+    const editor = page.locator('[contenteditable="true"]')
+    await editor.fill('My reviewed edit')
+
+    const otherSave = await request.put(`/api/reports/${reportId}/final`, {
+      data: { variant: 'personal', content: 'Final saved in another client' },
+    })
+    expect(otherSave.ok()).toBe(true)
+
+    await page.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(page.getByText('The final version changed. Review the latest version before saving again.')).toBeVisible()
+    await expect(page.getByTestId('final-report-body')).toHaveText('Final saved in another client')
+
+    await page.getByRole('tab', { name: 'Edit final' }).click()
+    await expect(editor).toHaveText('My reviewed edit')
+    await page.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(page.getByTestId('final-report-body')).toHaveText('My reviewed edit')
+
+    const response = await request.get(`/api/reports/${reportId}`)
+    expect((await response.json()).variants).toEqual(expect.arrayContaining([
+      expect.objectContaining({ variant: 'personal', finalRevision: 3 }),
+      expect.objectContaining({ variant: 'leadership', finalRevision: 0 }),
+    ]))
+  } finally {
+    await request.delete(`/api/reports/${reportId}`)
+  }
+})

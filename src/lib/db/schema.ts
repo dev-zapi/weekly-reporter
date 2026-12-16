@@ -58,6 +58,7 @@ export const reportVariants = sqliteTable('report_variants', {
   sourceDraft: text('source_draft').notNull(),
   finalContent: text('final_content'),
   finalStatus: text('final_status').notNull().default('none').$type<FinalStatus>(),
+  finalRevision: integer('final_revision').notNull().default(0),
   templateId: text('template_id'),
   templateName: text('template_name'),
   templateContent: text('template_content'),
