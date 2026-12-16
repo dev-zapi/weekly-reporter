@@ -40,32 +40,8 @@ func (s *Seeder) Ensure(ctx context.Context, queries *db.Queries) {
 
 	now := time.Now().Unix()
 
-	// Seed AI styles if empty（styles 的 count 查询失败只记录，不阻断请求）。
-	// 四条内置风格的数据（含完整 systemPrompt）只有一份：internal/api/aiseed，
-	// 本域与 /api/ai/* 的 one-shot 域共用，插入策略各自保留。
-	if count, err := queries.CountAIStylesForPromptRoutes(ctx); err != nil {
+	if err := aiseed.EnsureStyles(ctx, queries); err != nil {
 		log.Printf("[seed] Failed to seed ai_styles: %v", err)
-	} else if count == 0 {
-		for _, style := range aiseed.Styles {
-			isDefault := int64(0)
-			if style.IsDefault {
-				isDefault = 1
-			}
-			if _, err := queries.InsertAIStyleForPromptRoutes(ctx, db.InsertAIStyleForPromptRoutesParams{
-				Key:            style.Key,
-				Label:          style.Label,
-				SystemPrompt:   style.SystemPrompt,
-				Temperature:    style.Temperature,
-				DetailLevel:    nil,
-				ResultOriented: nil,
-				IsDefault:      isDefault,
-				CreatedAt:      now,
-				UpdatedAt:      now,
-			}); err != nil {
-				log.Printf("[seed] Failed to seed ai_styles: %v", err)
-				break
-			}
-		}
 	}
 
 	// Seed system prompts if missing（逐个 key 判断，缺哪个补哪个）。

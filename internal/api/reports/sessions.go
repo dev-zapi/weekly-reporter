@@ -767,15 +767,11 @@ type aiStyle struct {
 	Temperature  string
 }
 
-// loadAIStyle 复刻 src/lib/ai/styles.ts 的 getAIStyle(styleKey?)：
-// 先按 key 查，查不到回退 is_default 行，最后回退硬编码的「正式汇报」。
-//
-// 与 TS 的差别只有一处（不可观测）：ensureSeed() 在这里不移植——报告的创建会话
-// 路径不写 ai_styles（提示词域与 ai 域各自负责 seed），而空库时 TS 的
-// ensureSeed 也会先 seed 出同一组内置风格再命中「formal」。两者落到的 systemPrompt
-// 与 temperature 完全相同（都是 internal/api/aiseed 的 formal）。
+// loadAIStyle resolves the requested style, the database default, and the built-in fallback.
 func loadAIStyle(r *http.Request, deps Deps, styleKey string) (aiStyle, error) {
-	ensureSeededStyles(r, deps)
+	if err := aiseed.EnsureStyles(r.Context(), deps.Queries); err != nil {
+		log.Printf("seed ai_styles: %v", err)
+	}
 
 	if styleKey != "" {
 		row, err := deps.Queries.GetAIStyleByKeyForAI(r.Context(), styleKey)
@@ -797,42 +793,6 @@ func loadAIStyle(r *http.Request, deps Deps, styleKey string) (aiStyle, error) {
 
 	fallback := aiseed.Default()
 	return aiStyle{Label: fallback.Label, SystemPrompt: fallback.SystemPrompt, Temperature: fallback.Temperature}, nil
-}
-
-// ensureSeededStyles 复刻 getAIStyle 开头的 `await ensureSeed()` 中「ai_styles 为空
-// 时写入四条内置风格」那一半（运域 ai / 提示词域的 script 同一副本 aiseed.Styles）。
-//
-// 有意的收窄：seed.ts 的 ensureSeed 还会建表（schema.sql 负责）并补齐
-// system_prompts——后者对本路径不可观测（getSystemPrompt 的硬编码兜底与种子文本
-// 相同），跳过。
-func ensureSeededStyles(r *http.Request, deps Deps) {
-	count, err := deps.Queries.CountAIStylesForAI(r.Context())
-	if err != nil {
-		log.Printf("seed ai_styles: %v", err)
-		return
-	}
-	if count != 0 {
-		return
-	}
-	now := nowUnix()
-	for _, style := range aiseed.Styles {
-		isDefault := int64(0)
-		if style.IsDefault {
-			isDefault = 1
-		}
-		if err := deps.Queries.InsertAIStyleForAI(r.Context(), db.InsertAIStyleForAIParams{
-			Key:          style.Key,
-			Label:        style.Label,
-			SystemPrompt: style.SystemPrompt,
-			Temperature:  style.Temperature,
-			IsDefault:    isDefault,
-			CreatedAt:    now,
-			UpdatedAt:    now,
-		}); err != nil {
-			log.Printf("seed ai_styles %s: %v", style.Key, err)
-			return
-		}
-	}
 }
 
 // styleFromRow 复刻 `String(style.temperature)`：库里是 TEXT，TS 先 parseFloat 再

@@ -17,11 +17,19 @@ import (
 var errPendingTarget = errors.New("change target is unavailable")
 
 var pendingOperations = map[string]pendingOperation{
-	"events.create": {preview: previewEventCreate, apply: applyEventCreate},
-	"events.update": {preview: previewEventUpdate, apply: applyEventUpdate},
-	"events.delete": {preview: previewEventDelete, apply: applyEventDelete},
-	"tags.rename":   {preview: previewTagRename, apply: applyTagRename},
-	"tags.delete":   {preview: previewTagDelete, apply: applyTagDelete},
+	"events.create":         {preview: previewEventCreate, apply: applyEventCreate},
+	"events.update":         {preview: previewEventUpdate, apply: applyEventUpdate},
+	"events.delete":         {preview: previewEventDelete, apply: applyEventDelete},
+	"templates.create":      materialOperation("create", prepareTemplateChange),
+	"templates.clone":       materialOperation("clone", prepareTemplateChange),
+	"templates.update":      materialOperation("update", prepareTemplateChange),
+	"templates.delete":      materialOperation("delete", prepareTemplateChange),
+	"ai_styles.create":      materialOperation("create", prepareStyleChange),
+	"ai_styles.update":      materialOperation("update", prepareStyleChange),
+	"ai_styles.delete":      materialOperation("delete", prepareStyleChange),
+	"ai_styles.set_default": materialOperation("set_default", prepareStyleChange),
+	"tags.rename":           {preview: previewTagRename, apply: applyTagRename},
+	"tags.delete":           {preview: previewTagDelete, apply: applyTagDelete},
 }
 
 type eventCreateParams struct {

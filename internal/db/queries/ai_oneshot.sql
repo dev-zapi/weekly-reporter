@@ -29,12 +29,3 @@ SELECT ai_style
 FROM templates
 WHERE id = ?
 LIMIT 1;
-
--- name: CountAIStylesForAI :one
-SELECT count(*)
-FROM ai_styles;
-
--- name: InsertAIStyleForAI :exec
-INSERT INTO ai_styles (key, label, system_prompt, temperature, detail_level, result_oriented, is_default, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-ON CONFLICT (key) DO NOTHING;

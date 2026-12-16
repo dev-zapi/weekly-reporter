@@ -42,12 +42,8 @@ RETURNING *;
 -- name: DeleteAIStyleForPromptRoutes :exec
 DELETE FROM ai_styles WHERE id = ?;
 
--- clear-others half of setDefaultStyle: drizzle's update() without where.
 -- name: ClearAIStyleDefaultsForPromptRoutes :exec
-UPDATE ai_styles SET is_default = false, updated_at = ?;
-
--- name: SetAIStyleDefaultForPromptRoutes :exec
-UPDATE ai_styles SET is_default = true, updated_at = ? WHERE id = ?;
+UPDATE ai_styles SET is_default = false, updated_at = ? WHERE is_default != 0;
 
 -- deleteAIStyle clears the references before deleting the style row.
 -- name: ClearReportStyleOverrideForPromptRoutes :exec
@@ -75,3 +71,13 @@ UPDATE system_prompts
 SET prompt_text = ?, updated_at = ?
 WHERE key = ?
 RETURNING *;
+
+
+-- name: ListAIStyleDefaults :many
+SELECT * FROM ai_styles WHERE is_default != 0 ORDER BY id;
+
+-- name: ListStyleDeleteTemplates :many
+SELECT id, name FROM templates WHERE ai_style = ? ORDER BY id;
+
+-- name: ListStyleDeleteReports :many
+SELECT id, title FROM reports WHERE ai_style_override = ? ORDER BY id;
