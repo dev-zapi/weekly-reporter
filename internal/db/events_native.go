@@ -35,7 +35,11 @@ type EventsByTagsParams struct {
 func (q *Queries) ListEventsByTags(ctx context.Context, params EventsByTagsParams) ([]ListEventsRow, error) {
 	const query = `
 SELECT id, event_time, source, content, CAST(metadata AS BLOB) AS metadata, category, created_at, updated_at, is_important,
-       (SELECT COUNT(*) FROM comment_references WHERE comment_references.referenced_event_id = raw_events.id) AS comment_referrer_count
+       (SELECT COUNT(*) FROM comment_references WHERE comment_references.referenced_event_id = raw_events.id) AS comment_referrer_count,
+       CAST(
+         (SELECT COUNT(*) FROM report_annotation_references WHERE referenced_event_id = raw_events.id) +
+         (SELECT COUNT(*) FROM report_annotation_reply_references WHERE referenced_event_id = raw_events.id)
+         AS INTEGER) AS annotation_referrer_count
 FROM raw_events
 WHERE EXISTS (
     SELECT 1 FROM event_tags
@@ -90,6 +94,7 @@ LIMIT ?`
 			&i.UpdatedAt,
 			&i.IsImportant,
 			&i.CommentReferrerCount,
+			&i.AnnotationReferrerCount,
 		); err != nil {
 			return nil, err
 		}

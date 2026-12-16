@@ -27,7 +27,11 @@ LIMIT 1;
 -- length varies per request, which sqlc's numbered placeholders cannot express.
 -- name: ListEvents :many
 SELECT id, event_time, source, content, CAST(metadata AS BLOB) AS metadata, category, created_at, updated_at, is_important,
-       (SELECT COUNT(*) FROM comment_references WHERE comment_references.referenced_event_id = raw_events.id) AS comment_referrer_count
+       (SELECT COUNT(*) FROM comment_references WHERE comment_references.referenced_event_id = raw_events.id) AS comment_referrer_count,
+       CAST(
+         (SELECT COUNT(*) FROM report_annotation_references WHERE referenced_event_id = raw_events.id) +
+         (SELECT COUNT(*) FROM report_annotation_reply_references WHERE referenced_event_id = raw_events.id)
+         AS INTEGER) AS annotation_referrer_count
 FROM raw_events
 WHERE (sqlc.arg('week_filter') = 0
        OR (sqlc.arg('week_filter') = 1
@@ -98,3 +102,9 @@ DELETE FROM comment_references WHERE referenced_event_id = ?;
 -- JSON column stored as TEXT, hence the CAST on the read path.
 -- name: ListCollectSourcesForAliases :many
 SELECT id, CAST(config AS BLOB) AS config FROM collect_sources;
+
+-- name: DeleteAnnotationReferencesForEvent :exec
+DELETE FROM report_annotation_references WHERE referenced_event_id = ?;
+
+-- name: DeleteAnnotationReplyReferencesForEvent :exec
+DELETE FROM report_annotation_reply_references WHERE referenced_event_id = ?;

@@ -15,23 +15,25 @@ type AgentSession struct {
 	Version      int64  `json:"version"`
 	CreatedAt    int64  `json:"created_at"`
 	UpdatedAt    int64  `json:"updated_at"`
+	Archived     bool   `json:"archived"`
 }
 
 type AgentTurn struct {
-	ID                  int64   `json:"id"`
-	SessionID           int64   `json:"session_id"`
-	Sequence            int64   `json:"sequence"`
-	ClientSubmissionID  string  `json:"client_submission_id"`
-	Message             string  `json:"message"`
-	TimeZone            string  `json:"time_zone"`
-	Status              string  `json:"status"`
-	Protocol            string  `json:"protocol"`
-	Model               string  `json:"model"`
-	StepsJson           string  `json:"steps_json"`
-	ErrorMessage        *string `json:"error_message"`
-	CreatedAt           int64   `json:"created_at"`
-	FinishedAt          *int64  `json:"finished_at"`
-	ModelParametersJson *string `json:"model_parameters_json"`
+	ID                     int64   `json:"id"`
+	SessionID              int64   `json:"session_id"`
+	Sequence               int64   `json:"sequence"`
+	ClientSubmissionID     string  `json:"client_submission_id"`
+	Message                string  `json:"message"`
+	TimeZone               string  `json:"time_zone"`
+	Status                 string  `json:"status"`
+	Protocol               string  `json:"protocol"`
+	Model                  string  `json:"model"`
+	StepsJson              string  `json:"steps_json"`
+	ErrorMessage           *string `json:"error_message"`
+	CreatedAt              int64   `json:"created_at"`
+	FinishedAt             *int64  `json:"finished_at"`
+	ExpectedSessionVersion int64   `json:"expected_session_version"`
+	ModelParametersJson    *string `json:"model_parameters_json"`
 }
 
 type AiConfig struct {
@@ -315,6 +317,25 @@ type ReportAnnotationCounter struct {
 	VariantID  int64 `json:"variant_id"`
 	ReportID   int64 `json:"report_id"`
 	LastNumber int64 `json:"last_number"`
+}
+
+type ReportAnnotationEntry struct {
+	ID           int64   `json:"id"`
+	AnnotationID int64   `json:"annotation_id"`
+	Kind         string  `json:"kind"`
+	Body         *string `json:"body"`
+	Author       string  `json:"author"`
+	CreatedAt    int64   `json:"created_at"`
+}
+
+type ReportAnnotationReference struct {
+	AnnotationID      int64 `json:"annotation_id"`
+	ReferencedEventID int64 `json:"referenced_event_id"`
+}
+
+type ReportAnnotationReplyReference struct {
+	ReplyID           int64 `json:"reply_id"`
+	ReferencedEventID int64 `json:"referenced_event_id"`
 }
 
 type ReportEventSnapshot struct {

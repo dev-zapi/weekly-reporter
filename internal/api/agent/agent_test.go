@@ -94,6 +94,22 @@ func TestAgentTurnAdmissionReplayAndStop(t *testing.T) {
 	if another.Code != http.StatusConflict {
 		t.Fatalf("parallel submission: %d %s", another.Code, another.Body)
 	}
+	archiveWhileRunning := request(http.MethodPatch, sessionPath, `{"archived":true,"expectedSessionVersion":1}`)
+	if archiveWhileRunning.Code != http.StatusConflict {
+		t.Fatalf("archive during active turn: %d %s", archiveWhileRunning.Code, archiveWhileRunning.Body)
+	}
+	deleteWhileRunning := request(http.MethodDelete, sessionPath, "")
+	if deleteWhileRunning.Code != http.StatusConflict {
+		t.Fatalf("delete during active turn: %d %s", deleteWhileRunning.Code, deleteWhileRunning.Body)
+	}
+	renamed := request(http.MethodPatch, sessionPath, `{"title":"Renamed in another window","expectedSessionVersion":1}`)
+	if renamed.Code != http.StatusOK {
+		t.Fatalf("rename during active turn: %d %s", renamed.Code, renamed.Body)
+	}
+	staleReplay := request(http.MethodPost, turnsPath, strings.Replace(submission, `"expectedSessionVersion":0`, `"expectedSessionVersion":2`, 1))
+	if staleReplay.Code != http.StatusConflict {
+		t.Fatalf("changed version for replay: %d %s", staleReplay.Code, staleReplay.Body)
+	}
 
 	turnPath := turnsPath + "/" + strconv.FormatInt(turn.ID, 10)
 	stopped := request(http.MethodPost, turnPath+"/stop", "")
@@ -116,4 +132,66 @@ func TestAgentTurnAdmissionReplayAndStop(t *testing.T) {
 		!strings.Contains(persisted.Body.String(), `"temperature":0`) {
 		t.Fatalf("load stopped turn: %d %s", persisted.Code, persisted.Body)
 	}
+	retry := request(http.MethodPost, turnsPath, submission)
+	if retry.Code != http.StatusOK || retry.Body.String() != persisted.Body.String() {
+		t.Fatalf("retry of stopped turn after session rename: %d %s", retry.Code, retry.Body)
+	}
+	stoppedAgain := request(http.MethodPost, turnPath+"/stop", "")
+	if stoppedAgain.Code != http.StatusOK || stoppedAgain.Body.String() != persisted.Body.String() {
+		t.Fatalf("repeat stop: %d %s", stoppedAgain.Code, stoppedAgain.Body)
+	}
+	deleted := request(http.MethodDelete, sessionPath, "")
+	if deleted.Code != http.StatusNoContent {
+		t.Fatalf("delete after stop: %d %s", deleted.Code, deleted.Body)
+	}
+	afterDelete := request(http.MethodGet, turnPath, "")
+	if afterDelete.Code != http.StatusNotFound {
+		t.Fatalf("turn after session deletion: %d %s", afterDelete.Code, afterDelete.Body)
+	}
+}
+
+func TestAgentSessionLifecycle(t *testing.T) {
+	router := api.NewRouter(api.Options{
+		Auth: auth.Options{Disabled: true}, Queries: db.New(dbtest.New(t)),
+	})
+	request := func(method, path, body string, status int) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, "/api/agent/sessions"+path, strings.NewReader(body))
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != status {
+			t.Fatalf("%s %s: got %d, want %d: %s", method, path, rec.Code, status, rec.Body)
+		}
+		return rec
+	}
+	created := request(http.MethodPost, "", "", http.StatusCreated)
+	var session struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.Unmarshal(created.Body.Bytes(), &session); err != nil {
+		t.Fatal(err)
+	}
+	path := "/" + strconv.FormatInt(session.ID, 10)
+	renamed := request(http.MethodPatch, path, `{"title":"Project notes","expectedSessionVersion":0}`, http.StatusOK)
+	if !strings.Contains(renamed.Body.String(), `"title":"Project notes","version":1`) {
+		t.Fatalf("rename: %s", renamed.Body)
+	}
+	request(http.MethodPatch, path, `{"archived":true,"expectedSessionVersion":0}`, http.StatusConflict)
+	archived := request(http.MethodPatch, path, `{"archived":true,"expectedSessionVersion":1}`, http.StatusOK)
+	if !strings.Contains(archived.Body.String(), `"archived":true`) {
+		t.Fatalf("archive: %s", archived.Body)
+	}
+	active := request(http.MethodGet, "?archived=false", "", http.StatusOK)
+	if strings.Contains(active.Body.String(), "Project notes") {
+		t.Fatalf("active sessions: %s", active.Body)
+	}
+	archive := request(http.MethodGet, "?archived=true", "", http.StatusOK)
+	if !strings.Contains(archive.Body.String(), "Project notes") {
+		t.Fatalf("archived sessions: %s", archive.Body)
+	}
+	request(http.MethodPost, path+"/turns", `{"message":"Write notes","timeZone":"UTC","expectedSessionVersion":2,"clientSubmissionId":"first"}`, http.StatusConflict)
+	request(http.MethodGet, path, "", http.StatusOK)
+	request(http.MethodPatch, path, `{"archived":false,"expectedSessionVersion":2}`, http.StatusOK)
+	request(http.MethodDelete, path, "", http.StatusNoContent)
+	request(http.MethodGet, path, "", http.StatusNotFound)
 }

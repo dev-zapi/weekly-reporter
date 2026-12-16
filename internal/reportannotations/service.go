@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dev-zapi/weekly-reporter/internal/api/events"
 	"github.com/dev-zapi/weekly-reporter/internal/db"
 )
 
@@ -21,8 +22,10 @@ var (
 
 // Author is assigned by the authenticated entry point.
 type Author struct {
-	Kind string `json:"kind"`
-	Name string `json:"name,omitempty"`
+	Kind      string `json:"kind"`
+	Name      string `json:"name,omitempty"`
+	SessionID int64  `json:"sessionId,omitempty"`
+	TurnID    int64  `json:"turnId,omitempty"`
 }
 
 type Annotation struct {
@@ -35,6 +38,7 @@ type Annotation struct {
 	Author     Author     `json:"author"`
 	CreatedAt  string     `json:"createdAt"`
 	UpdatedAt  string     `json:"updatedAt"`
+	Replies    []Entry    `json:"replies"`
 }
 
 type Service struct {
@@ -116,7 +120,14 @@ func (s Service) Create(ctx context.Context, reportID int64, audience, body stri
 		if err != nil {
 			return err
 		}
-		annotation, err = toAnnotation(row, final.blocks)
+		for _, eventID := range events.ParseReferences(body) {
+			if err := tx.InsertReportAnnotationReference(ctx, db.InsertReportAnnotationReferenceParams{
+				AnnotationID: row.ID, ReferencedEventID: eventID,
+			}); err != nil {
+				return err
+			}
+		}
+		annotation, err = toAnnotation(row, final.blocks, nil)
 		return err
 	})
 	return annotation, err
@@ -134,7 +145,7 @@ func (s Service) List(ctx context.Context, reportID int64, audience, status stri
 			return err
 		}
 		for _, row := range rows {
-			annotation, err := toAnnotation(row, final.blocks)
+			annotation, err := readThread(ctx, tx, row, final.blocks)
 			if err != nil {
 				return err
 			}
@@ -148,31 +159,45 @@ func (s Service) List(ctx context.Context, reportID int64, audience, status stri
 func (s Service) Get(ctx context.Context, reportID int64, audience string, number int64) (Annotation, error) {
 	var annotation Annotation
 	err := s.Queries.InTx(ctx, func(tx *db.Queries) error {
-		final, err := readFinal(ctx, tx, reportID, audience)
+		final, row, err := readScopedAnnotation(ctx, tx, reportID, audience, number)
 		if err != nil {
 			return err
 		}
-		row, err := tx.GetReportAnnotation(ctx, db.GetReportAnnotationParams{VariantID: final.variantID, Number: number})
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrMissingAnnotation
-		}
-		if err != nil {
-			return err
-		}
-		annotation, err = toAnnotation(row, final.blocks)
+		annotation, err = readThread(ctx, tx, row, final.blocks)
 		return err
 	})
 	return annotation, err
 }
 
-func toAnnotation(row db.ReportAnnotation, blocks []Block) (Annotation, error) {
+func readScopedAnnotation(ctx context.Context, q *db.Queries, reportID int64, audience string, number int64) (finalScope, db.ReportAnnotation, error) {
+	final, err := readFinal(ctx, q, reportID, audience)
+	if err != nil {
+		return finalScope{}, db.ReportAnnotation{}, err
+	}
+	row, err := q.GetReportAnnotation(ctx, db.GetReportAnnotationParams{VariantID: final.variantID, Number: number})
+	if errors.Is(err, sql.ErrNoRows) {
+		err = ErrMissingAnnotation
+	}
+	return final, row, err
+}
+
+func readThread(ctx context.Context, q *db.Queries, row db.ReportAnnotation, blocks []Block) (Annotation, error) {
+	entries, err := q.ListReportAnnotationEntries(ctx, row.ID)
+	if err != nil {
+		return Annotation{}, err
+	}
+	return toAnnotation(row, blocks, entries)
+}
+
+func toAnnotation(row db.ReportAnnotation, blocks []Block, entries []db.ReportAnnotationEntry) (Annotation, error) {
 	result := Annotation{
-		Number:    "A" + strconv.FormatInt(row.Number, 10),
+		Number:    FormatNumber(row.Number),
 		Body:      row.Body,
 		Status:    row.Status,
 		Revision:  row.Revision,
-		CreatedAt: time.Unix(row.CreatedAt, 0).UTC().Format("2006-01-02T15:04:05.000Z"),
-		UpdatedAt: time.Unix(row.UpdatedAt, 0).UTC().Format("2006-01-02T15:04:05.000Z"),
+		CreatedAt: annotationTime(row.CreatedAt),
+		UpdatedAt: annotationTime(row.UpdatedAt),
+		Replies:   make([]Entry, 0, len(entries)),
 	}
 	if err := json.Unmarshal([]byte(row.Anchor), &result.Anchor); err != nil {
 		return Annotation{}, err
@@ -180,6 +205,21 @@ func toAnnotation(row db.ReportAnnotation, blocks []Block) (Annotation, error) {
 	if err := json.Unmarshal([]byte(row.Author), &result.Author); err != nil {
 		return Annotation{}, err
 	}
+	for _, row := range entries {
+		entry := Entry{ID: row.ID, Kind: row.Kind, Body: row.Body, CreatedAt: annotationTime(row.CreatedAt)}
+		if err := json.Unmarshal([]byte(row.Author), &entry.Author); err != nil {
+			return Annotation{}, err
+		}
+		result.Replies = append(result.Replies, entry)
+	}
 	result.Resolution = Resolve(result.Anchor, blocks)
 	return result, nil
+}
+
+func FormatNumber(number int64) string {
+	return "A" + strconv.FormatInt(number, 10)
+}
+
+func annotationTime(unix int64) string {
+	return time.Unix(unix, 0).UTC().Format("2006-01-02T15:04:05.000Z")
 }

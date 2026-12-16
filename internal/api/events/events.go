@@ -374,9 +374,8 @@ func updateHandler(deps Deps) http.HandlerFunc {
 	}
 }
 
-// deleteHandler 复刻 DELETE /api/events/{id}：非手动来源 403；手动来源在一个事务里
-// 清掉四张关联表（tags / @引用双向 / %计划引用 / 指向它的评论引用）再删事件，
-// 回 204 无 body。
+// deleteHandler deletes a manual event and its index rows in one transaction.
+// Citation text remains in the content that referenced the event.
 func deleteHandler(deps Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, ok := jsparse.ParseInt(chi.URLParam(r, "id"))
@@ -412,6 +411,12 @@ func deleteHandler(deps Deps) http.HandlerFunc {
 			}
 			// 评论文本保留，只清指向本事件的引用索引行（悬挂引用是设计）。
 			if err := tx.DeleteCommentReferencesForEvent(r.Context(), id); err != nil {
+				return err
+			}
+			if err := tx.DeleteAnnotationReferencesForEvent(r.Context(), id); err != nil {
+				return err
+			}
+			if err := tx.DeleteAnnotationReplyReferencesForEvent(r.Context(), id); err != nil {
 				return err
 			}
 			return tx.DeleteRawEvent(r.Context(), id)

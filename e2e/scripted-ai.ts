@@ -17,6 +17,7 @@ export type ScriptedStep =
     text?: string
     toolCalls?: ScriptedToolCall[]
     requiredToolOutput?: string[]
+    waitForCancel?: boolean
   }
   | {
     kind: 'truncated'
@@ -169,6 +170,7 @@ export async function startScriptedAI(port = 0): Promise<ScriptedAI> {
       response.end()
       return
     }
+    if (step.waitForCancel) return
     if (step.toolCalls?.length) {
       emit({ choices: [{
         index: 0,

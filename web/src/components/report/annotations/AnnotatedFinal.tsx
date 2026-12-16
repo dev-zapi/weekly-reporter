@@ -1,15 +1,15 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type PointerEvent } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import { ReferencePreviewDialog } from '@/components/ReferencePreviewDialog'
 import { apiFetch, traceSuffix } from '@/lib/api-client'
 import type { AudienceVariant } from '@/lib/db/schema'
 import { annotationBlocks, blockForElement, findReportBlock, type ReportBlock } from './blocks'
+import { AnnotationThread, type AnnotationThreadData, type ThreadAction } from './AnnotationThread'
 import { blockTextRange, mapBlockText, selectionOffsets } from './dom-map'
 import styles from './annotations.module.css'
 
-interface Annotation {
-  number: string
-  body: string
+interface Annotation extends AnnotationThreadData {
   anchor: {
     selector: { kind: 'text' | 'block'; exact: string }
   }
@@ -39,8 +39,16 @@ function getBlock(root: HTMLElement, block: ReportBlock): HTMLElement | undefine
 
 async function readResponse<T>(response: Response): Promise<T> {
   const result = await response.json()
-  if (!response.ok) throw new Error((result.error ?? 'Could not access annotations') + traceSuffix(response))
+  if (!response.ok) {
+    throw new AnnotationRequestError((result.error ?? 'Could not access annotations') + traceSuffix(response), response.status)
+  }
   return result as T
+}
+
+class AnnotationRequestError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message)
+  }
 }
 
 export function AnnotatedFinal({
@@ -48,11 +56,15 @@ export function AnnotatedFinal({
   audience,
   markdown,
   bodyClassName,
+  citedAnnotation,
+  citedReply,
 }: {
   reportID: number
   audience: AudienceVariant
   markdown: string
   bodyClassName: string
+  citedAnnotation?: string
+  citedReply?: string
 }) {
   const path = `/api/reports/${reportID}/variants/${audience}/annotations`
   const documentRef = useRef<HTMLDivElement>(null)
@@ -61,7 +73,12 @@ export function AnnotatedFinal({
   const [selection, setSelection] = useState<Target | null>(null)
   const [target, setTarget] = useState<Target | null>(null)
   const [draft, setDraft] = useState('')
-  const [focused, setFocused] = useState('')
+  const [focused, setFocused] = useState(citedAnnotation ?? '')
+  const [status, setStatus] = useState<Annotation['status'] | null>(citedAnnotation ? null : 'open')
+  const [refresh, setRefresh] = useState(0)
+  const [referenceID, setReferenceID] = useState<number | null>(null)
+  const [linkError, setLinkError] = useState('')
+  const linkLocated = useRef(false)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
   const [saveError, setSaveError] = useState('')
@@ -71,18 +88,59 @@ export function AnnotatedFinal({
     const controller = new AbortController()
     void (async () => {
       try {
-        const response = await apiFetch(path, { signal: controller.signal })
+        if (status === null) {
+          const response = await apiFetch(`${path}/${citedAnnotation}`, { signal: controller.signal })
+          const annotation = await readResponse<Annotation>(response)
+          if (!controller.signal.aborted) setStatus(annotation.status)
+          return
+        }
+        const response = await apiFetch(`${path}?status=${status}`, { signal: controller.signal })
         const result = await readResponse<Annotation[]>(response)
-        if (!controller.signal.aborted) setAnnotations(result)
+        if (!controller.signal.aborted) {
+          setLoadError('')
+          setAnnotations(result)
+        }
       } catch (error) {
-        if (!controller.signal.aborted) setLoadError((error as Error).message)
+        if (!controller.signal.aborted) {
+          if (status === null) {
+            setLinkError((error as Error).message)
+            setStatus('open')
+          } else {
+            setLoadError((error as Error).message)
+          }
+        }
       } finally {
-        if (!controller.signal.aborted) setLoading(false)
+        if (status !== null && !controller.signal.aborted) setLoading(false)
       }
     })()
     return () => controller.abort()
-  }, [path])
+  }, [path, status, refresh, citedAnnotation])
 
+  useEffect(() => {
+    if (loading || !citedAnnotation || linkLocated.current) return
+    const cards = ledgerRef.current?.querySelectorAll<HTMLElement>('[data-annotation-card]')
+    const card = cards && [...cards].find((item) => item.dataset.annotationCard === citedAnnotation)
+    if (!card) return
+    const replies = card.querySelectorAll<HTMLElement>('[data-annotation-reply]')
+    const reply = citedReply && [...replies].find((item) => item.dataset.annotationReply === citedReply)
+    const element = reply || card
+    element.focus({ preventScroll: true })
+    element.scrollIntoView({ block: 'center' })
+    linkLocated.current = true
+  }, [annotations, loading, citedAnnotation, citedReply])
+
+  function selectStatus(next: Annotation['status']) {
+    if (status === next || saving) return
+    setAnnotations([])
+    setLoadError('')
+    setSaveError('')
+    setLoading(true)
+    setStatus(next)
+  }
+
+  const linkedThread = annotations.find((item) => item.number === citedAnnotation)
+  const missingReply = citedReply && linkedThread && !linkedThread.replies.some((entry) => String(entry.id) === citedReply)
+  const errorMessage = loadError || saveError || linkError || (missingReply ? 'This reply is no longer available.' : '')
   const ordered = [...annotations].sort((a, b) => (
     (a.resolution.block?.index ?? Number.MAX_SAFE_INTEGER) - (b.resolution.block?.index ?? Number.MAX_SAFE_INTEGER)
   ))
@@ -190,6 +248,42 @@ export function AnnotatedFinal({
     element.scrollIntoView({ block: 'center' })
   }
 
+  async function updateThread(annotation: Annotation, action: ThreadAction): Promise<boolean> {
+    if (saving) return false
+    const detailPath = `${path}/${annotation.number}`
+    const requestPath = action.kind === 'delete' ? detailPath
+      : action.kind === 'deleteReply' ? `${detailPath}/replies/${action.id}`
+      : `${detailPath}/${action.kind === 'reply' ? 'replies' : action.kind}`
+    const body = action.kind === 'reply' ? { body: action.body } : { expectedRevision: annotation.revision }
+    setSaving(true)
+    setSaveError('')
+    try {
+      const response = await apiFetch(requestPath, {
+        method: action.kind === 'delete' || action.kind === 'deleteReply' ? 'DELETE' : 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      if (action.kind === 'delete') {
+        await readResponse(response)
+        setAnnotations((current) => current.filter((item) => item.number !== annotation.number))
+      } else {
+        const updated = await readResponse<Annotation>(response)
+        setAnnotations((current) => updated.status === status
+          ? current.map((item) => item.number === updated.number ? updated : item)
+          : current.filter((item) => item.number !== updated.number))
+      }
+      return true
+    } catch (error) {
+      setSaveError((error as Error).message)
+      if (error instanceof AnnotationRequestError && (error.status === 404 || error.status === 409)) {
+        setRefresh((current) => current + 1)
+      }
+      return false
+    } finally {
+      setSaving(false)
+    }
+  }
+
   async function createAnnotation(event: FormEvent) {
     event.preventDefault()
     if (!target || !draft.trim() || saving) return
@@ -210,7 +304,12 @@ export function AnnotatedFinal({
         }),
       })
       const annotation = await readResponse<Annotation>(response)
-      setAnnotations((current) => [...current, annotation])
+      if (status === 'open') {
+        setAnnotations((current) => [...current, annotation])
+      } else {
+        setLoading(true)
+        setStatus('open')
+      }
       setTarget(null)
       setDraft('')
       locate(annotation)
@@ -255,7 +354,7 @@ export function AnnotatedFinal({
           </div>
         </form>
       )}
-      {(loadError || saveError) && <p className={styles.error} role="alert">{loadError || saveError}</p>}
+      {errorMessage && <p className={styles.error} role="alert">{errorMessage}</p>}
       <div className={styles.columns}>
         <div
           ref={documentRef}
@@ -272,11 +371,23 @@ export function AnnotatedFinal({
         </div>
         <aside className={styles.ledger} aria-label="Annotations">
           <h3>Annotations</h3>
+          <div className={styles.threadActions} role="group" aria-label="Annotation status">
+            {(['open', 'resolved'] as const).map((item) => (
+              <button
+                key={item}
+                className={styles.threadButton}
+                type="button"
+                aria-pressed={status === item}
+                disabled={loading || saving}
+                onClick={() => selectStatus(item)}
+              >{item === 'open' ? 'Open' : 'Resolved'}</button>
+            ))}
+          </div>
           {loading && <p role="status">Loading annotations…</p>}
-          {!loading && !loadError && !ordered.length && <p>No open annotations.</p>}
+          {!loading && !loadError && !ordered.length && <p>No {status} annotations.</p>}
           <ol ref={ledgerRef} className={styles.cards}>
             {ordered.map((annotation) => (
-              <li className={styles.card} key={annotation.number} data-annotation-card={annotation.number}>
+              <li className={styles.card} key={annotation.number} data-annotation-card={annotation.number} tabIndex={-1}>
                 {annotation.resolution.block ? (
                   <button
                     className={styles.annotationNumber}
@@ -287,13 +398,19 @@ export function AnnotatedFinal({
                   >{annotation.number}</button>
                 ) : <span className={styles.annotationNumber}>{annotation.number}</span>}
                 <span className={styles.quote}>{annotation.anchor.selector.exact}</span>
-                <p>{annotation.body}</p>
+                <AnnotationThread
+                  annotation={annotation}
+                  pending={saving}
+                  onAction={(action) => updateThread(annotation, action)}
+                  onReferenceClick={setReferenceID}
+                />
                 {!annotation.resolution.block && <span className={styles.unplaced}>Anchor unavailable</span>}
               </li>
             ))}
           </ol>
         </aside>
       </div>
+      <ReferencePreviewDialog eventId={referenceID} onClose={() => setReferenceID(null)} />
     </div>
   )
 }

@@ -1,7 +1,7 @@
 import { apiFetch } from '@/lib/api-client'
 
 import { useState, useEffect, useRef } from 'react'
-import { useNavigate } from 'react-router'
+import { Link, useNavigate } from 'react-router'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { Edit2, Trash2, FileText, GitBranch, Link2, MessageSquare, ChevronDown, ChevronUp } from 'lucide-react'
@@ -19,6 +19,7 @@ interface EventCardProps {
    * list query. Undefined/0 hides the cited-by marker.
    */
   commentReferrerCount?: number
+  annotationReferrerCount?: number
   onEdit?: (id: number, data: Partial<RawEvent>) => Promise<void>
   onDelete?: (id: number) => Promise<void>
   onReferenceClick?: (referenceId: number) => void
@@ -38,9 +39,31 @@ interface CommentReferrerSummary {
   periodStart: string
 }
 
+interface AnnotationReferrerSummary {
+  reportId: number
+  audience: 'personal' | 'leadership'
+  number: string
+  title: string
+  replyId?: number
+  excerpt: string
+}
+
+interface EventReferrers {
+  referrers?: Array<{ id: number; content: string }>
+  commentReferrers?: { comments?: CommentReferrerSummary[] }
+  annotationReferrers?: { annotations?: AnnotationReferrerSummary[] }
+}
+
+function reportAnnotationLink(citation: AnnotationReferrerSummary) {
+  const query = new URLSearchParams({ audience: citation.audience, annotation: citation.number })
+  if (citation.replyId !== undefined) query.set('reply', String(citation.replyId))
+  return `/reports/${citation.reportId}?${query}`
+}
+
 export function EventCard({
   event,
   commentReferrerCount,
+  annotationReferrerCount = 0,
   onEdit,
   onDelete,
   onReferenceClick,
@@ -54,6 +77,9 @@ export function EventCard({
   const [editContent, setEditContent] = useState(event.content)
   const [loading, setLoading] = useState(false)
   const [locatingCitation, setLocatingCitation] = useState(false)
+  const [locatingAnnotations, setLocatingAnnotations] = useState(false)
+  const [annotationCitations, setAnnotationCitations] = useState<AnnotationReferrerSummary[] | null>(null)
+  const [citationError, setCitationError] = useState('')
   const [expanded, setExpanded] = useState(false)
   const [clamped, setClamped] = useState(false)
   const cardRef = useRef<HTMLDivElement>(null)
@@ -130,7 +156,7 @@ export function EventCard({
     try {
       const res = await apiFetch(`/api/events/${event.id}/references`)
       if (!res.ok) return
-      const data: { commentReferrers?: { comments?: CommentReferrerSummary[] } } = await res.json()
+      const data: EventReferrers = await res.json()
       const first = data.commentReferrers?.comments?.[0]
       if (first) {
         navigate(buildPlansDeepLink(first.scope, first.periodStart, first.planItemId))
@@ -142,22 +168,39 @@ export function EventCard({
     }
   }
 
+  const handleAnnotationCitations = async () => {
+    if (annotationCitations) {
+      setAnnotationCitations(null)
+      return
+    }
+    setLocatingAnnotations(true)
+    setCitationError('')
+    try {
+      const res = await apiFetch(`/api/events/${event.id}/references`)
+      if (!res.ok) throw new Error('Could not load annotation citations.')
+      const data: EventReferrers = await res.json()
+      setAnnotationCitations(data.annotationReferrers?.annotations ?? [])
+    } catch {
+      setCitationError('Could not load annotation citations.')
+    } finally {
+      setLocatingAnnotations(false)
+    }
+  }
+
   const handleDelete = async () => {
     if (!onDelete) return
 
-    // Check which content surfaces reference this event: other events
-    // (`@id` in manual events) and plan item comments (also `@id`).
+    // Look up citations before warning about links that will become dangling.
     let referrers: Array<{ id: number; content: string }> = []
     let commentReferrers: CommentReferrerSummary[] = []
+    let annotationReferrers: AnnotationReferrerSummary[] = []
     try {
       const res = await apiFetch(`/api/events/${event.id}/references`)
       if (res.ok) {
-        const data: {
-          referrers?: Array<{ id: number; content: string }>
-          commentReferrers?: { comments?: CommentReferrerSummary[] }
-        } = await res.json()
+        const data: EventReferrers = await res.json()
         referrers = data.referrers || []
         commentReferrers = data.commentReferrers?.comments || []
+        annotationReferrers = data.annotationReferrers?.annotations || []
       }
     } catch {
       // Ignore errors, proceed with deletion
@@ -179,6 +222,16 @@ export function EventCard({
       }).join('\n')
       warnings.push(
         `This event is cited by ${commentReferrers.length} plan item comment(s). Deleting it will leave dangling citations.\n\nCitations:\n${summaries}`,
+      )
+    }
+
+    if (annotationReferrers.length > 0) {
+      const summaries = annotationReferrers.map((citation) => {
+        const reply = citation.replyId === undefined ? '' : ' (reply)'
+        return `${citation.title} (${citation.audience}) ${citation.number}${reply}: "${citation.excerpt}"`
+      }).join('\n')
+      warnings.push(
+        `This event is cited by ${annotationReferrers.length} report annotation or reply entries. Deleting it will leave dangling citations.\n\nCitations:\n${summaries}`,
       )
     }
 
@@ -299,6 +352,24 @@ export function EventCard({
               </Button>
             </>
           )}
+          {annotationReferrerCount > 0 && (
+            <>
+              <span className={styles.metaDivider} aria-hidden="true">·</span>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="h-5 gap-1 px-1 text-xs text-muted-foreground hover:text-foreground"
+                onClick={() => void handleAnnotationCitations()}
+                disabled={locatingAnnotations}
+                aria-expanded={annotationCitations !== null}
+                aria-controls={`annotation-citations-${event.id}`}
+              >
+                <MessageSquare className="h-3 w-3" aria-hidden="true" />
+                Cited by {annotationReferrerCount} {annotationReferrerCount === 1 ? 'annotation' : 'annotations'}
+              </Button>
+            </>
+          )}
           {event.metadata?.repo && (
             <>
               <span className={styles.metaDivider} aria-hidden="true">·</span>
@@ -323,6 +394,22 @@ export function EventCard({
               </span>
             </>
           )}
+        </div>
+        {citationError && <p role="alert">{citationError}</p>}
+        <div id={`annotation-citations-${event.id}`} hidden={annotationCitations === null}>
+          {annotationCitations?.length ? (
+            <ul className={styles.annotationCitations}>
+              {annotationCitations.map((citation) => (
+                <li key={`${citation.reportId}:${citation.audience}:${citation.number}:${citation.replyId ?? ''}`}>
+                  <Link to={reportAnnotationLink(citation)}>
+                    {citation.audience === 'leadership' ? 'Leadership' : 'Personal'} · {citation.number}
+                    {citation.replyId === undefined ? '' : ' · Reply'}
+                  </Link>
+                  <span>{citation.title} · {citation.excerpt}</span>
+                </li>
+              ))}
+            </ul>
+          ) : <p>No annotation citations.</p>}
         </div>
       </div>
 

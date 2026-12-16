@@ -9,7 +9,7 @@ CREATE TABLE agent_sessions (
     version INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
-);
+, archived BOOLEAN NOT NULL DEFAULT FALSE);
 
 CREATE TABLE agent_turns (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -24,7 +24,7 @@ CREATE TABLE agent_turns (
     steps_json TEXT NOT NULL DEFAULT '[]',
     error_message TEXT,
     created_at INTEGER NOT NULL,
-    finished_at INTEGER, model_parameters_json TEXT,
+    finished_at INTEGER, expected_session_version INTEGER NOT NULL DEFAULT 0, model_parameters_json TEXT,
     UNIQUE (session_id, sequence),
     UNIQUE (session_id, client_submission_id)
 );
@@ -275,6 +275,28 @@ CREATE TABLE report_annotation_counters (
   FOREIGN KEY (report_id) REFERENCES reports(id)
 );
 
+CREATE TABLE report_annotation_entries (
+  id integer PRIMARY KEY AUTOINCREMENT NOT NULL,
+  annotation_id integer NOT NULL REFERENCES report_annotations(id) ON DELETE CASCADE,
+  kind text NOT NULL CHECK (kind IN ('reply', 'resolved', 'reopened', 'reanchored')),
+  body text,
+  author text NOT NULL,
+  created_at integer NOT NULL,
+  CHECK ((kind = 'reply' AND body IS NOT NULL) OR (kind <> 'reply' AND body IS NULL))
+);
+
+CREATE TABLE report_annotation_references (
+  annotation_id integer NOT NULL REFERENCES report_annotations(id) ON DELETE CASCADE,
+  referenced_event_id integer NOT NULL,
+  PRIMARY KEY (annotation_id, referenced_event_id)
+);
+
+CREATE TABLE report_annotation_reply_references (
+  reply_id integer NOT NULL REFERENCES report_annotation_entries(id) ON DELETE CASCADE,
+  referenced_event_id integer NOT NULL,
+  PRIMARY KEY (reply_id, referenced_event_id)
+);
+
 CREATE TABLE report_annotations (
   id integer PRIMARY KEY AUTOINCREMENT NOT NULL,
   variant_id integer NOT NULL,
@@ -411,6 +433,12 @@ CREATE UNIQUE INDEX "period_plans_scope_period_unique" ON "period_plans" ("scope
 CREATE INDEX "plan_item_comments_plan_item_id_idx" ON "plan_item_comments" ("plan_item_id");
 
 CREATE INDEX report_annotation_counters_report_idx ON report_annotation_counters (report_id);
+
+CREATE INDEX report_annotation_entries_thread_idx ON report_annotation_entries (annotation_id, id);
+
+CREATE INDEX report_annotation_references_event_idx ON report_annotation_references (referenced_event_id);
+
+CREATE INDEX report_annotation_reply_references_event_idx ON report_annotation_reply_references (referenced_event_id);
 
 CREATE UNIQUE INDEX "report_variants_report_variant_unique" ON "report_variants" ("report_id","variant");
 

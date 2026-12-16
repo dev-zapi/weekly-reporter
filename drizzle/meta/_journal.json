@@ -311,6 +311,20 @@
       "breakpoints": true
     },
     {
+      "idx": 44,
+      "version": "6",
+      "when": 1797382800003,
+      "tag": "0044_report_annotation_threads",
+      "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "6",
+      "when": 1797382800004,
+      "tag": "0045_agent_session_lifecycle",
+      "breakpoints": true
+    },
+    {
       "idx": 46,
       "version": "6",
       "when": 1797382800005,

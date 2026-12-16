@@ -6,47 +6,71 @@ import { Plus, Send, Square } from 'lucide-react'
 
 import { WorkbenchLayout } from '@/components/WorkbenchLayout'
 import { Button } from '@/components/ui/button'
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import {
   readTurnStream, sessionJSON, SessionRequestError, sessionResponse,
-  type History, type ReadReceipt, type Session, type SessionPage, type StreamEvent, type Submission, type Turn,
+  type History, type ReadReceipt, type Session, type SessionEdit, type SessionPage, type StreamEvent, type Submission, type Turn,
 } from './api'
 import styles from './workspace.module.css'
+
+type SessionFilter = 'active' | 'archived'
+type SessionLists = Partial<Record<SessionFilter, SessionPage>>
 
 export default function AgentWorkspace() {
   const { sessionId } = useParams()
   const navigate = useNavigate()
-  const [list, setList] = useState<SessionPage | null>(null)
+  const [lists, setLists] = useState<SessionLists>({})
+  const [filter, setFilter] = useState<SessionFilter>('active')
   const [creating, setCreating] = useState(false)
   const [listError, setListError] = useState('')
+  const list = lists[filter]
+  const query = `?archived=${filter === 'archived'}`
 
   useEffect(() => {
     const controller = new AbortController()
-    sessionJSON<SessionPage>('', { signal: controller.signal })
-      .then((page) => setList((previous) => {
-        if (!previous) return page
-        const current = new Map(previous.sessions.map((session) => [session.id, session]))
-        for (const session of page.sessions) {
-          const saved = current.get(session.id)
-          if (!saved || saved.version < session.version) current.set(session.id, session)
-        }
-        return { sessions: [...current.values()].sort((a, b) => b.id - a.id), before: page.before }
-      }))
+    sessionJSON<SessionPage>(query, { signal: controller.signal })
+      .then((page) => {
+        if (!controller.signal.aborted) setLists((current) => ({ ...current, [filter]: page }))
+      })
       .catch((error: Error) => { if (!controller.signal.aborted) setListError(error.message) })
     return () => controller.abort()
-  }, [])
+  }, [filter, query])
 
   const updateSession = useCallback((session: Session) => {
-    setList((current) => {
-      if (!current) return { sessions: [session] }
-      const existing = current.sessions.find((item) => item.id === session.id)
-      if (existing && existing.version > session.version) return current
-      const sessions = existing
-        ? current.sessions.map((item) => item.id === session.id ? session : item)
-        : [...current.sessions, session].sort((a, b) => b.id - a.id)
-      return { ...current, sessions }
+    const group = session.archived ? 'archived' : 'active'
+    const other = session.archived ? 'active' : 'archived'
+    setLists((current) => {
+      const saved = current[group]?.sessions.find((item) => item.id === session.id)
+        ?? current[other]?.sessions.find((item) => item.id === session.id)
+      if (saved && saved.version >= session.version) return current
+      const lists = { ...current }
+      const previous = current[other]
+      if (previous) lists[other] = { ...previous, sessions: previous.sessions.filter((item) => item.id !== session.id) }
+      const page = current[group]
+      lists[group] = {
+        ...page,
+        sessions: [...(page?.sessions.filter((item) => item.id !== session.id) ?? []), session].sort((a, b) => b.id - a.id),
+      }
+      return lists
     })
   }, [])
+
+  function removeSession(session: Session) {
+    const group = session.archived ? 'archived' : 'active'
+    setLists((current) => {
+      const page = current[group]
+      if (!page) return current
+      return { ...current, [group]: { ...page, sessions: page.sessions.filter((item) => item.id !== session.id) } }
+    })
+    navigate('/agent', { replace: true })
+  }
+
+  function showSessions(next: SessionFilter) {
+    setListError('')
+    setFilter(next)
+  }
 
   async function create() {
     setCreating(true)
@@ -54,6 +78,7 @@ export default function AgentWorkspace() {
     try {
       const session = await sessionJSON<Session>('', { method: 'POST' })
       updateSession(session)
+      setFilter('active')
       navigate(`/agent/${session.id}`)
     } catch (error) {
       setListError(errorMessage(error))
@@ -66,11 +91,11 @@ export default function AgentWorkspace() {
     if (!list?.before) return
     setListError('')
     try {
-      const next = await sessionJSON<SessionPage>(`?before=${list.before}`)
-      setList((current) => {
-        const sessions = new Map(current?.sessions.map((session) => [session.id, session]))
+      const next = await sessionJSON<SessionPage>(`${query}&before=${list.before}`)
+      setLists((current) => {
+        const sessions = new Map(current[filter]?.sessions.map((session) => [session.id, session]))
         for (const session of next.sessions) if (!sessions.has(session.id)) sessions.set(session.id, session)
-        return { sessions: [...sessions.values()], before: next.before }
+        return { ...current, [filter]: { sessions: [...sessions.values()], before: next.before } }
       })
     } catch (error) {
       setListError(errorMessage(error))
@@ -84,21 +109,28 @@ export default function AgentWorkspace() {
         <Button onClick={() => void create()} disabled={creating}><Plus aria-hidden="true" />New session</Button>
       </header>
       {listError && <p role="alert" className={styles.error}>{listError}</p>}
-      {list && list.sessions.length > 0 && (
-        <nav aria-label="Agent sessions" className={styles.sessions}>
-          {list.sessions.map((session) => (
+      <nav aria-label="Agent sessions" className={styles.sessions}>
+        <div className={styles.filters} role="group" aria-label="Session status">
+          <Button size="sm" variant={filter === 'active' ? 'secondary' : 'ghost'} aria-pressed={filter === 'active'}
+            onClick={() => showSessions('active')}>Active</Button>
+          <Button size="sm" variant={filter === 'archived' ? 'secondary' : 'ghost'} aria-pressed={filter === 'archived'}
+            onClick={() => showSessions('archived')}>Archived</Button>
+        </div>
+        <div className={styles.sessionLinks}>
+          {list?.sessions.map((session) => (
             <Link key={session.id} to={`/agent/${session.id}`}
               aria-current={sessionId === String(session.id) ? 'page' : undefined}
               title={session.title}>
               {session.title}
             </Link>
           ))}
-          {list.before && <Button size="sm" variant="ghost" onClick={() => void loadMore()}>More sessions</Button>}
-        </nav>
-      )}
+          {list?.before && <Button size="sm" variant="ghost" onClick={() => void loadMore()}>More sessions</Button>}
+          {filter === 'archived' && list?.sessions.length === 0 && <span className={styles.status}>No archived sessions.</span>}
+        </div>
+      </nav>
       {sessionId
-        ? <Conversation key={sessionId} path={`/${encodeURIComponent(sessionId)}`} onSession={updateSession} />
-        : <p className={styles.empty}>{list && list.sessions.length > 0 ? 'Choose a session to continue.' : 'Start a session to query your timeline.'}</p>}
+        ? <Conversation key={sessionId} path={`/${encodeURIComponent(sessionId)}`} onSession={updateSession} onDelete={removeSession} />
+        : <p className={styles.empty}>{list?.sessions.length ? 'Choose a session to continue.' : 'Start a session to query your timeline.'}</p>}
     </div>
   )
 }
@@ -111,13 +143,20 @@ type LiveTurn = {
   activity: string
 }
 
-function Conversation({ path, onSession }: { path: string; onSession: (session: Session) => void }) {
+function Conversation({ path, onSession, onDelete }: {
+  path: string
+  onSession: (session: Session) => void
+  onDelete: (session: Session) => void
+}) {
   const [history, setHistory] = useState<History | null>(null)
   const [draft, setDraft] = useState('')
   const [live, setLive] = useState<LiveTurn | null>(null)
   const [error, setError] = useState('')
   const [stopping, setStopping] = useState(false)
   const [loadingOlder, setLoadingOlder] = useState(false)
+  const [managing, setManaging] = useState(false)
+  const [dialog, setDialog] = useState<'rename' | 'delete' | null>(null)
+  const [title, setTitle] = useState('')
   const pending = useRef<Submission | null>(null)
   const submitting = useRef(false)
   const controller = useRef<AbortController | null>(null)
@@ -126,10 +165,9 @@ function Conversation({ path, onSession }: { path: string; onSession: (session: 
   const activeTurnId = live?.id ?? (latest?.status === 'running' ? latest.id : undefined)
   const running = live !== null || activeTurnId !== undefined
 
-  const loadHistory = useCallback(async (signal?: AbortSignal) => {
-    const result = await sessionJSON<History>(path, { signal })
-    if (signal?.aborted) return result
+  const receiveHistory = useCallback((result: History) => {
     setHistory((current) => {
+      if (current && current.session.version > result.session.version) return current
       const earliest = result.turns[0]?.sequence ?? 0
       const older = current?.turns.filter((turn) => turn.sequence < earliest) ?? []
       return {
@@ -139,33 +177,52 @@ function Conversation({ path, onSession }: { path: string; onSession: (session: 
       }
     })
     onSession(result.session)
+  }, [onSession])
+
+  const loadHistory = useCallback(async (signal?: AbortSignal) => {
+    const result = await sessionJSON<History>(path, { signal })
+    if (!signal?.aborted) receiveHistory(result)
     return result
-  }, [path, onSession])
+  }, [path, receiveHistory])
 
   useEffect(() => {
     const request = new AbortController()
-    loadHistory(request.signal).catch((cause: unknown) => {
-      if (!request.signal.aborted) setError(errorMessage(cause))
-    })
+    sessionJSON<History>(path, { signal: request.signal })
+      .then((result) => { if (!request.signal.aborted) receiveHistory(result) })
+      .catch((cause: unknown) => { if (!request.signal.aborted) setError(errorMessage(cause)) })
     return () => {
       request.abort()
       controller.current?.abort()
     }
-  }, [loadHistory])
+  }, [path, receiveHistory])
 
   useEffect(() => {
     if (live || !activeTurnId) return
     const request = new AbortController()
-    const poll = setInterval(() => {
-      loadHistory(request.signal).catch((cause: unknown) => {
+    let timeout: ReturnType<typeof setTimeout>
+    async function poll() {
+      try {
+        const turn = await sessionJSON<Turn>(`${path}/turns/${activeTurnId}`, { signal: request.signal })
+        if (request.signal.aborted) return
+        if (turn.status !== 'running') {
+          await loadHistory(request.signal)
+          return
+        }
+        setHistory((current) => current && ({
+          ...current,
+          turns: current.turns.map((saved) => saved.id === turn.id && saved.status === 'running' ? turn : saved),
+        }))
+      } catch (cause) {
         if (!request.signal.aborted) setError(errorMessage(cause))
-      })
-    }, 1200)
+      }
+      if (!request.signal.aborted) timeout = setTimeout(() => void poll(), 1200)
+    }
+    timeout = setTimeout(() => void poll(), 1200)
     return () => {
-      clearInterval(poll)
+      clearTimeout(timeout)
       request.abort()
     }
-  }, [activeTurnId, live, loadHistory])
+  }, [activeTurnId, live, loadHistory, path])
 
   async function loadOlder() {
     if (!history?.before || loadingOlder) return
@@ -187,7 +244,7 @@ function Conversation({ path, onSession }: { path: string; onSession: (session: 
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const message = draft.trim()
-    if (!history || !message || running || submitting.current) return
+    if (!history || history.session.archived || !message || running || managing || submitting.current) return
     const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone
     const retry = pending.current
     const submission: Submission = retry?.message === message && retry.timeZone === timeZone ? retry : {
@@ -210,6 +267,7 @@ function Conversation({ path, onSession }: { path: string; onSession: (session: 
       setLive((turn) => turn && updateLiveTurn(turn, event))
     }
 
+    let sendError: unknown
     try {
       const response = await sessionResponse(`${path}/turns`, {
         signal: request.signal,
@@ -224,7 +282,7 @@ function Conversation({ path, onSession }: { path: string; onSession: (session: 
         acknowledge()
       }
     } catch (cause) {
-      if (!request.signal.aborted) setError(errorMessage(cause))
+      sendError = cause
       if (cause instanceof SessionRequestError && cause.status < 500) pending.current = null
     } finally {
       if (!request.signal.aborted) {
@@ -236,7 +294,10 @@ function Conversation({ path, onSession }: { path: string; onSession: (session: 
         }
       }
       if (accepted) pending.current = null
-      if (!request.signal.aborted) setLive(null)
+      if (!request.signal.aborted) {
+        if (sendError && !accepted) setError(errorMessage(sendError))
+        setLive(null)
+      }
       submitting.current = false
     }
   }
@@ -254,6 +315,35 @@ function Conversation({ path, onSession }: { path: string; onSession: (session: 
     }
   }
 
+  async function manageSession(edit?: SessionEdit) {
+    if (!history || managing) return
+    const session = history.session
+    setManaging(true)
+    setError('')
+    try {
+      if (!edit) {
+        await sessionResponse(path, { method: 'DELETE' })
+        onDelete(session)
+        return
+      }
+      const saved = await sessionJSON<Session>(path, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...edit, expectedSessionVersion: session.version }),
+      })
+      setHistory((current) => current && current.session.version <= saved.version ? { ...current, session: saved } : current)
+      onSession(saved)
+      setDialog(null)
+    } catch (cause) {
+      if (cause instanceof SessionRequestError && cause.status === 409) {
+        await loadHistory().catch(() => undefined)
+      }
+      setError(errorMessage(cause))
+    } finally {
+      setManaging(false)
+    }
+  }
+
   const savedTurns = history?.turns.filter((turn) => turn.id !== live?.id) ?? []
   const receipts = savedTurns.flatMap((turn) =>
     turn.steps.flatMap((step) => (step.tools ?? []).flatMap((tool) => tool.receipt ? [tool.receipt] : []))
@@ -267,6 +357,25 @@ function Conversation({ path, onSession }: { path: string; onSession: (session: 
     <WorkbenchLayout className={styles.layout}>
       <WorkbenchLayout.Primary className={styles.conversation} aria-label="Conversation">
         {!history && !error && <p role="status">Loading session…</p>}
+        {history && (
+          <header className={styles.sessionHeader}>
+            <h2>{history.session.title}</h2>
+            <div className={styles.sessionActions}>
+              <Button size="sm" variant="outline" disabled={managing} onClick={() => {
+                setError('')
+                setTitle(history.session.title)
+                setDialog('rename')
+              }}>Rename session</Button>
+              <Button size="sm" variant="outline" disabled={running || managing} onClick={() => void manageSession({ archived: !history.session.archived })}>
+                {history.session.archived ? 'Restore session' : 'Archive session'}
+              </Button>
+              <Button size="sm" variant="outline" disabled={running || managing} onClick={() => {
+                setError('')
+                setDialog('delete')
+              }}>Delete session</Button>
+            </div>
+          </header>
+        )}
         {history?.before && (
           <Button variant="outline" onClick={() => void loadOlder()} disabled={loadingOlder}>Earlier messages</Button>
         )}
@@ -275,7 +384,7 @@ function Conversation({ path, onSession }: { path: string; onSession: (session: 
             <article key={turn.id} className={styles.turn}>
               <Message speaker="You" text={turn.message} />
               {turn.steps.map((step, index) => step.text && <Message key={index} speaker="Agent" text={step.text} />)}
-              {turn.status === 'aborted' && <p className={styles.status}>Turn stopped.</p>}
+              {turn.status === 'aborted' && !turn.error && <p className={styles.status}>Turn stopped.</p>}
               {turn.error && <p className={styles.status}>{turn.error}</p>}
             </article>
           ))}
@@ -288,7 +397,7 @@ function Conversation({ path, onSession }: { path: string; onSession: (session: 
         </div>
         {running && <p className={styles.status} role="status">{live?.activity ?? 'Working'}</p>}
         {error && <p className={styles.error} role="alert">{error}</p>}
-        <form className={styles.composer} onSubmit={(event) => void send(event)}>
+        {!history?.session.archived && <form className={styles.composer} onSubmit={(event) => void send(event)}>
           <label htmlFor="agent-message">Message</label>
           <Textarea id="agent-message" value={draft} onChange={(event) => setDraft(event.target.value)}
             placeholder="What did I work on yesterday?" disabled={running || !history} rows={3} />
@@ -298,10 +407,42 @@ function Conversation({ path, onSession }: { path: string; onSession: (session: 
                 <Square aria-hidden="true" />Stop
               </Button>
             ) : (
-              <Button type="submit" disabled={!draft.trim() || !history}><Send aria-hidden="true" />Send</Button>
+              <Button type="submit" disabled={!draft.trim() || !history || managing}><Send aria-hidden="true" />Send</Button>
             )}
           </div>
-        </form>
+        </form>}
+        <Dialog open={dialog !== null} onOpenChange={(open) => { if (!open && !managing) setDialog(null) }}>
+          <DialogContent role={dialog === 'delete' ? 'alertdialog' : 'dialog'} showCloseButton={false}>
+            {dialog === 'rename' && (
+              <form className={styles.sessionForm} onSubmit={(event) => {
+                event.preventDefault()
+                if (title.trim()) void manageSession({ title })
+              }}>
+                <DialogHeader><DialogTitle>Rename session</DialogTitle></DialogHeader>
+                <label htmlFor="agent-session-title">Session name</label>
+                <Input id="agent-session-title" maxLength={120} value={title} onChange={(event) => setTitle(event.target.value)} />
+                {error && <p className={styles.error} role="alert">{error}</p>}
+                <DialogFooter>
+                  <DialogClose disabled={managing} render={<Button variant="outline" />}>Cancel</DialogClose>
+                  <Button type="submit" disabled={managing || !title.trim()}>Save name</Button>
+                </DialogFooter>
+              </form>
+            )}
+            {dialog === 'delete' && (
+              <>
+                <DialogHeader>
+                  <DialogTitle>Delete session</DialogTitle>
+                  <DialogDescription>Delete {history?.session.title} and its conversation history?</DialogDescription>
+                </DialogHeader>
+                {error && <p className={styles.error} role="alert">{error}</p>}
+                <DialogFooter>
+                  <DialogClose disabled={managing} render={<Button variant="outline" />}>Cancel</DialogClose>
+                  <Button variant="destructive" disabled={managing || running} onClick={() => void manageSession()}>Delete session</Button>
+                </DialogFooter>
+              </>
+            )}
+          </DialogContent>
+        </Dialog>
       </WorkbenchLayout.Primary>
       <WorkbenchLayout.Rail className={styles.reads} label="Read receipts">
         <h2>Read receipts</h2>
