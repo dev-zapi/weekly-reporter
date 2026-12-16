@@ -10,10 +10,9 @@ import (
 )
 
 const clearAIStyleDefaultsForPromptRoutes = `-- name: ClearAIStyleDefaultsForPromptRoutes :exec
-UPDATE ai_styles SET is_default = false, updated_at = ?
+UPDATE ai_styles SET is_default = false, updated_at = ? WHERE is_default != 0
 `
 
-// clear-others half of setDefaultStyle: drizzle's update() without where.
 func (q *Queries) ClearAIStyleDefaultsForPromptRoutes(ctx context.Context, updatedAt int64) error {
 	_, err := q.db.ExecContext(ctx, clearAIStyleDefaultsForPromptRoutes, updatedAt)
 	return err
@@ -173,6 +172,44 @@ func (q *Queries) InsertSystemPromptForPromptRoutes(ctx context.Context, arg Ins
 	return i, err
 }
 
+const listAIStyleDefaults = `-- name: ListAIStyleDefaults :many
+SELECT id, "key", label, system_prompt, temperature, detail_level, result_oriented, is_default, created_at, updated_at FROM ai_styles WHERE is_default != 0 ORDER BY id
+`
+
+func (q *Queries) ListAIStyleDefaults(ctx context.Context) ([]AiStyle, error) {
+	rows, err := q.db.QueryContext(ctx, listAIStyleDefaults)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AiStyle{}
+	for rows.Next() {
+		var i AiStyle
+		if err := rows.Scan(
+			&i.ID,
+			&i.Key,
+			&i.Label,
+			&i.SystemPrompt,
+			&i.Temperature,
+			&i.DetailLevel,
+			&i.ResultOriented,
+			&i.IsDefault,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAIStylesForPromptRoutes = `-- name: ListAIStylesForPromptRoutes :many
 
 SELECT id, "key", label, system_prompt, temperature, detail_level, result_oriented, is_default, created_at, updated_at FROM ai_styles
@@ -206,6 +243,70 @@ func (q *Queries) ListAIStylesForPromptRoutes(ctx context.Context) ([]AiStyle, e
 			&i.CreatedAt,
 			&i.UpdatedAt,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listStyleDeleteReports = `-- name: ListStyleDeleteReports :many
+SELECT id, title FROM reports WHERE ai_style_override = ? ORDER BY id
+`
+
+type ListStyleDeleteReportsRow struct {
+	ID    int64  `json:"id"`
+	Title string `json:"title"`
+}
+
+func (q *Queries) ListStyleDeleteReports(ctx context.Context, aiStyleOverride *string) ([]ListStyleDeleteReportsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listStyleDeleteReports, aiStyleOverride)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListStyleDeleteReportsRow{}
+	for rows.Next() {
+		var i ListStyleDeleteReportsRow
+		if err := rows.Scan(&i.ID, &i.Title); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listStyleDeleteTemplates = `-- name: ListStyleDeleteTemplates :many
+SELECT id, name FROM templates WHERE ai_style = ? ORDER BY id
+`
+
+type ListStyleDeleteTemplatesRow struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+}
+
+func (q *Queries) ListStyleDeleteTemplates(ctx context.Context, aiStyle string) ([]ListStyleDeleteTemplatesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listStyleDeleteTemplates, aiStyle)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListStyleDeleteTemplatesRow{}
+	for rows.Next() {
+		var i ListStyleDeleteTemplatesRow
+		if err := rows.Scan(&i.ID, &i.Name); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -265,20 +366,6 @@ type ResetTemplateStyleForPromptRoutesParams struct {
 
 func (q *Queries) ResetTemplateStyleForPromptRoutes(ctx context.Context, arg ResetTemplateStyleForPromptRoutesParams) error {
 	_, err := q.db.ExecContext(ctx, resetTemplateStyleForPromptRoutes, arg.UpdatedAt, arg.AiStyle)
-	return err
-}
-
-const setAIStyleDefaultForPromptRoutes = `-- name: SetAIStyleDefaultForPromptRoutes :exec
-UPDATE ai_styles SET is_default = true, updated_at = ? WHERE id = ?
-`
-
-type SetAIStyleDefaultForPromptRoutesParams struct {
-	UpdatedAt int64 `json:"updated_at"`
-	ID        int64 `json:"id"`
-}
-
-func (q *Queries) SetAIStyleDefaultForPromptRoutes(ctx context.Context, arg SetAIStyleDefaultForPromptRoutesParams) error {
-	_, err := q.db.ExecContext(ctx, setAIStyleDefaultForPromptRoutes, arg.UpdatedAt, arg.ID)
 	return err
 }
 
