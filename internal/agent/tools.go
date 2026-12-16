@@ -17,6 +17,8 @@ import (
 
 var agentTools = []aiclient.Tool{
 	eventTool,
+	plansTool,
+	planCommentsTool,
 	{
 		Name:        "tags",
 		Description: "List timeline tags and their event counts. Propose a global tag rename or removal for browser review.",
@@ -96,6 +98,9 @@ func (s *Service) runTool(
 			record.Error = err.Error()
 		}
 		record.Receipt = receipt
+	case "plans.list", "plans.get", "plans.fulfillment", "plans.create", "plans.update", "plans.delete", "plans.defer",
+		"plan_comments.list", "plan_comments.add", "plan_comments.delete":
+		return s.runPlanTool(ctx, prepared, turn, record, operation, input, evidence, save)
 	default:
 		record.Error = fmt.Sprintf("unsupported tool operation %q", operation)
 	}

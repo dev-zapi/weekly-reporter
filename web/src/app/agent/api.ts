@@ -68,13 +68,20 @@ export type TurnModelParameters = {
 export type WriteReceipt = {
   id: number
   turnId: number
-  operation: 'events.create'
   resourceId: number
-  result: { content: string; eventTime: string }
   reason: string
   modified?: boolean
   undoneAt?: number
-}
+} & ({
+  operation: 'events.create'
+  result: { content: string; eventTime: string }
+} | {
+  operation: 'plans.create'
+  result: { text: string }
+} | {
+  operation: 'plan_comments.add'
+  result: { content: string; planItemId: number }
+})
 
 export type Turn = {
   id: number

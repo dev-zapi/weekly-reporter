@@ -2,8 +2,6 @@ package plans
 
 import (
 	"context"
-	"database/sql"
-	"errors"
 	"strings"
 
 	"github.com/dev-zapi/weekly-reporter/internal/api/events"
@@ -105,66 +103,22 @@ func chainCommentCount(ctx context.Context, q *db.Queries, itemID int64) (int, e
 	return int(count), nil
 }
 
-// createComment 复刻 createComment：同一个事务里写入评论并索引 `@<eventId>`
-// 引用。评论不可变，所以这是唯一的解析时机；`%<itemId>` 与 `#tag` 在评论里
-// 永远只是纯文本（ADR-0024）。
-func createComment(ctx context.Context, q *db.Queries, planItemID int64, content string, author *string) (db.PlanItemComment, error) {
-	var comment db.PlanItemComment
-	err := q.InTx(ctx, func(tx *db.Queries) error {
-		inserted, err := tx.InsertPlanItemComment(ctx, db.InsertPlanItemCommentParams{
-			PlanItemID: planItemID,
-			Content:    content,
-			Author:     author,
-			CreatedAt:  nowUnix(),
-		})
-		if err != nil {
-			return err
-		}
-		comment = inserted
-
-		referencedIDs := events.ParseReferences(content)
-		if len(referencedIDs) == 0 {
-			return nil
-		}
-		now := nowUnix()
-		for _, eventID := range referencedIDs {
-			if err := tx.InsertCommentReference(ctx, db.InsertCommentReferenceParams{
-				CommentID:         comment.ID,
-				ReferencedEventID: eventID,
-				CreatedAt:         now,
-			}); err != nil {
-				return err
-			}
-		}
-		return nil
+// Insert the immutable comment and its @event citations using the caller's transaction.
+func insertComment(ctx context.Context, tx *db.Queries, itemID int64, content string, author *string, now int64) (db.PlanItemComment, error) {
+	comment, err := tx.InsertPlanItemComment(ctx, db.InsertPlanItemCommentParams{
+		PlanItemID: itemID, Content: content, Author: author, CreatedAt: now,
 	})
 	if err != nil {
 		return db.PlanItemComment{}, err
 	}
-	return comment, nil
-}
-
-// findComment 复刻 findComment。
-func findComment(ctx context.Context, q *db.Queries, commentID int64) (db.PlanItemComment, bool, error) {
-	row, err := q.GetPlanItemComment(ctx, commentID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return db.PlanItemComment{}, false, nil
-	}
-	if err != nil {
-		return db.PlanItemComment{}, false, err
-	}
-	return row, true, nil
-}
-
-// deleteComment 复刻 deleteComment：删评论及其引用索引行（唯一变更路径）。
-func deleteComment(ctx context.Context, q *db.Queries, commentID int64) error {
-	return q.InTx(ctx, func(tx *db.Queries) error {
-		if err := tx.DeleteCommentReferencesByCommentID(ctx, commentID); err != nil {
-			return err
+	for _, id := range events.ParseReferences(content) {
+		if err := tx.InsertCommentReference(ctx, db.InsertCommentReferenceParams{
+			CommentID: comment.ID, ReferencedEventID: id, CreatedAt: now,
+		}); err != nil {
+			return db.PlanItemComment{}, err
 		}
-		_, err := tx.DeletePlanItemComment(ctx, commentID)
-		return err
-	})
+	}
+	return comment, nil
 }
 
 // deleteCommentsByPlanItem 复刻 deleteCommentsByPlanItem：在调用方事务里

@@ -524,6 +524,45 @@ func (q *Queries) ListPeriodPlansByIDs(ctx context.Context, ids []int64) ([]Peri
 	return items, nil
 }
 
+const listPlanItemChangeLinks = `-- name: ListPlanItemChangeLinks :many
+SELECT 'Child item' AS kind, p.id AS resource_id FROM period_plan_items p WHERE p.parent_item_id = ?1
+UNION ALL
+SELECT 'Deferral successor', p.id FROM period_plan_items p WHERE p.deferred_from_item_id = ?1
+UNION ALL
+SELECT 'Comment', c.id FROM plan_item_comments c WHERE c.plan_item_id = ?1
+UNION ALL
+SELECT 'Fulfillment event', e.event_id FROM event_plan_references e WHERE e.plan_item_id = ?1
+ORDER BY kind, resource_id
+`
+
+type ListPlanItemChangeLinksRow struct {
+	Kind       string `json:"kind"`
+	ResourceID int64  `json:"resource_id"`
+}
+
+func (q *Queries) ListPlanItemChangeLinks(ctx context.Context, id *int64) ([]ListPlanItemChangeLinksRow, error) {
+	rows, err := q.db.QueryContext(ctx, listPlanItemChangeLinks, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPlanItemChangeLinksRow{}
+	for rows.Next() {
+		var i ListPlanItemChangeLinksRow
+		if err := rows.Scan(&i.Kind, &i.ResourceID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPlanItemCommentsByItemIDs = `-- name: ListPlanItemCommentsByItemIDs :many
 SELECT plan_item_comments.id, plan_item_comments.plan_item_id,
        plan_item_comments.content, plan_item_comments.author,
@@ -870,6 +909,27 @@ func (q *Queries) ListWeekPlansStartingInRange(ctx context.Context, arg ListWeek
 		return nil, err
 	}
 	return items, nil
+}
+
+const markAgentPlanChildrenEdited = `-- name: MarkAgentPlanChildrenEdited :exec
+UPDATE agent_write_receipts SET modified = TRUE
+WHERE operation = 'plans.create' AND NOT modified
+  AND resource_id IN (SELECT id FROM period_plan_items child WHERE child.parent_item_id = ?)
+`
+
+func (q *Queries) MarkAgentPlanChildrenEdited(ctx context.Context, parentItemID *int64) error {
+	_, err := q.db.ExecContext(ctx, markAgentPlanChildrenEdited, parentItemID)
+	return err
+}
+
+const markAgentPlanItemEdited = `-- name: MarkAgentPlanItemEdited :exec
+UPDATE agent_write_receipts SET modified = TRUE
+WHERE operation = 'plans.create' AND resource_id = ? AND NOT modified
+`
+
+func (q *Queries) MarkAgentPlanItemEdited(ctx context.Context, resourceID int64) error {
+	_, err := q.db.ExecContext(ctx, markAgentPlanItemEdited, resourceID)
+	return err
 }
 
 const maxPlanItemPosition = `-- name: MaxPlanItemPosition :one

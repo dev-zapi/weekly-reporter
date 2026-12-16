@@ -138,6 +138,12 @@ export function PendingChanges({ path, refreshKey, disabled }: {
 }
 
 const changeLabels: Record<string, string> = {
+  'plans.create': 'Create plan item',
+  'plans.update': 'Edit plan item',
+  'plans.delete': 'Delete plan item',
+  'plans.defer': 'Defer plan item',
+  'plan_comments.add': 'Add plan item comment',
+  'plan_comments.delete': 'Delete plan item comment',
   'events.create': 'Create event',
   'events.update': 'Edit event',
   'events.delete': 'Delete event',
@@ -178,6 +184,22 @@ function ChangeResult({ value }: { value: PendingChange }) {
   const result = value.result as Record<string, unknown>
   if (value.operation === 'events.create' && typeof result.id === 'number') {
     return <p>Recorded event #{result.id}</p>
+  }
+  if (typeof result.id === 'number') {
+    switch (value.operation) {
+      case 'plans.create':
+        return <p>Created plan item #{result.id}</p>
+      case 'plans.update':
+        return <p>Updated plan item #{result.id}</p>
+      case 'plans.defer':
+        return <p>Carried forward to plan item #{result.id}</p>
+      case 'plans.delete':
+        return <p>Deleted plan item #{result.id}</p>
+      case 'plan_comments.add':
+        return <p>Added plan item comment #{result.id}</p>
+      case 'plan_comments.delete':
+        return <p>Deleted plan item comment #{result.id}</p>
+    }
   }
   if (value.operation === 'tags.rename' && typeof result.eventsUpdated === 'number') {
     return <p>Updated {result.eventsUpdated} {result.eventsUpdated === 1 ? 'event' : 'events'}</p>

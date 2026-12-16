@@ -8,7 +8,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"log"
 	"net/http"
 	"sort"
 
@@ -17,7 +16,6 @@ import (
 	"github.com/dev-zapi/weekly-reporter/internal/api/respond"
 	"github.com/dev-zapi/weekly-reporter/internal/db"
 	"github.com/dev-zapi/weekly-reporter/internal/periods"
-	"github.com/dev-zapi/weekly-reporter/internal/wiretime"
 )
 
 // Deps 是本域路由的数据依赖。
@@ -78,8 +76,8 @@ func toPlanJSON(row db.PeriodPlan) planJSON {
 	}
 }
 
-// planItemJSON 是 period_plan_items 行的响应形状。
-type planItemJSON struct {
+// Item 是 period_plan_items 行的响应形状。
+type Item struct {
 	ID                 int64  `json:"id"`
 	PeriodPlanID       int64  `json:"periodPlanId"`
 	Text               string `json:"text"`
@@ -95,8 +93,8 @@ type planItemJSON struct {
 	UpdatedAt          string `json:"updatedAt"`
 }
 
-func toPlanItemJSON(row db.PeriodPlanItem) planItemJSON {
-	return planItemJSON{
+func toPlanItemJSON(row db.PeriodPlanItem) Item {
+	return Item{
 		ID:                 row.ID,
 		PeriodPlanID:       row.PeriodPlanID,
 		Text:               row.Text,
@@ -115,7 +113,7 @@ func toPlanItemJSON(row db.PeriodPlanItem) planItemJSON {
 
 // weekItemJSON 是 week 作用域的条目：行字段 + 兑现数 + 计划侧评论数。
 type weekItemJSON struct {
-	planItemJSON
+	Item
 	FulfillmentCount int `json:"fulfillmentCount"`
 	CommentCount     int `json:"commentCount"`
 }
@@ -158,7 +156,7 @@ type inheritedChildGroupJSON struct {
 
 // monthItemJSON 是月度回看的月条目：行字段 + 直接/间接兑现数 + 评论数 + 子项树。
 type monthItemJSON struct {
-	planItemJSON
+	Item
 	DirectFulfillmentCount   int                       `json:"directFulfillmentCount"`
 	IndirectFulfillmentCount int                       `json:"indirectFulfillmentCount"`
 	FulfillmentCount         int                       `json:"fulfillmentCount"`
@@ -185,154 +183,145 @@ type attachCandidateGroupJSON struct {
 	Items       []candidateItemJSON `json:"items"`
 }
 
-// listPlansHandler 复刻 GET /api/plans：week 返回扁平列表（含兑现/评论计数），
-// month 返回月度回看树（含直接/间接兑现与可挂接候选）。
+type ListParams struct {
+	Scope     string `json:"scope"`
+	Date      string `json:"date"`
+	WeekStart string `json:"weekStart"`
+	WeekEnd   string `json:"weekEnd"`
+	Month     string `json:"month"`
+}
+
+func (p ListParams) period() (Period, error) {
+	switch p.Scope {
+	case "week":
+		switch {
+		case p.Date != "":
+			return resolvePeriod(p.Scope, "date", p.Date)
+		case p.WeekStart != "" && p.WeekEnd != "":
+			return resolveWeek(p.WeekStart, p.WeekEnd)
+		default:
+			return Period{}, invalid("For week scope, provide either date or weekStart+weekEnd")
+		}
+	case "month":
+		switch {
+		case p.Month != "":
+			return resolvePeriod(p.Scope, "month", p.Month)
+		case p.Date != "":
+			return resolvePeriod(p.Scope, "date", p.Date)
+		default:
+			return Period{}, invalid("For month scope, provide either month or date")
+		}
+	default:
+		return Period{}, invalid(`Invalid or missing scope parameter. Must be "week" or "month"`)
+	}
+}
+
+type weekPlanResult struct {
+	Plan  *planJSON      `json:"plan"`
+	Items []weekItemJSON `json:"items"`
+}
+
+type monthPlanResult struct {
+	Plan             *planJSON                  `json:"plan"`
+	Items            []monthItemJSON            `json:"items"`
+	AttachCandidates []attachCandidateGroupJSON `json:"attachCandidates"`
+}
+
+type listPage[T any] struct {
+	Data       T    `json:"data"`
+	NextOffset *int `json:"nextOffset,omitempty"`
+}
+
+func pageList[T any](items []T, offset, limit int) []T {
+	start := min(offset, len(items))
+	return items[start : start+min(limit, len(items)-start)]
+}
+
+// List returns the same weekly and monthly review data used by the HTTP API.
+// With a positive limit, the Agent can request one page of the top-level rows.
+func List(ctx context.Context, q *db.Queries, params ListParams, offset, limit int) (any, error) {
+	period, err := params.period()
+	if err != nil {
+		return nil, err
+	}
+	planRow, found, err := getPlanByPeriod(ctx, q, period.Scope, period.PeriodStart, period.PeriodEnd)
+	if err != nil {
+		return nil, err
+	}
+	var plan *planJSON
+	var items []db.PeriodPlanItem
+	if found {
+		value := toPlanJSON(planRow)
+		plan = &value
+		items, err = q.ListPlanItemsByPlanID(ctx, planRow.ID)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if period.Scope == "month" {
+		review := monthPlanResult{Plan: plan, Items: []monthItemJSON{}}
+		if found {
+			review.Items, review.AttachCandidates, err = composeMonthReview(ctx, q, planRow, items)
+		} else {
+			review.AttachCandidates, err = attachCandidates(ctx, q, period.PeriodStart, period.PeriodEnd)
+		}
+		if err != nil {
+			return nil, err
+		}
+		if limit == 0 {
+			return review, nil
+		}
+		count := max(len(review.Items), len(review.AttachCandidates))
+		review.Items = pageList(review.Items, offset, limit)
+		review.AttachCandidates = pageList(review.AttachCandidates, offset, limit)
+		return listPage[monthPlanResult]{Data: review, NextOffset: nextPage(offset, limit, count)}, nil
+	}
+
+	result := weekPlanResult{Plan: plan, Items: []weekItemJSON{}}
+	count := len(items)
+	if limit != 0 {
+		items = pageList(items, offset, limit)
+	}
+	for _, item := range items {
+		fulfillment, err := fulfillmentCount(ctx, q, item.ID)
+		if err != nil {
+			return nil, err
+		}
+		comments, err := chainCommentCount(ctx, q, item.ID)
+		if err != nil {
+			return nil, err
+		}
+		result.Items = append(result.Items, weekItemJSON{
+			Item: toPlanItemJSON(item), FulfillmentCount: fulfillment, CommentCount: comments,
+		})
+	}
+	if limit == 0 {
+		return result, nil
+	}
+	return listPage[weekPlanResult]{Data: result, NextOffset: nextPage(offset, limit, count)}, nil
+}
+
+func nextPage(offset, limit, count int) *int {
+	if offset >= count-limit {
+		return nil
+	}
+	next := offset + limit
+	return &next
+}
+
 func listPlansHandler(deps Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()
-		scope := query.Get("scope")
-		dateParam := query.Get("date")
-		weekStart := query.Get("weekStart")
-		weekEnd := query.Get("weekEnd")
-		month := query.Get("month")
-
-		if scope != "week" && scope != "month" {
-			respond.JSON(w, http.StatusBadRequest, respond.ErrorBody{
-				Error: `Invalid or missing scope parameter. Must be "week" or "month"`,
-			})
-			return
+		params := ListParams{
+			Scope: query.Get("scope"), Date: query.Get("date"), Month: query.Get("month"),
+			WeekStart: query.Get("weekStart"), WeekEnd: query.Get("weekEnd"),
 		}
-
-		var periodStart, periodEnd string
-
-		if scope == "week" {
-			switch {
-			case dateParam != "":
-				date, ok := parseOffsetInstant(dateParam)
-				if !ok {
-					wiretime.InvalidInstantParam(w, "date", "INVALID_DATE")
-					return
-				}
-				periodStart, periodEnd = weekPeriodRange(date)
-			case weekStart != "" && weekEnd != "":
-				startInstant, startOK := parseOffsetInstant(weekStart)
-				if !startOK {
-					wiretime.InvalidInstantParam(w, "weekStart", "INVALID_WEEK_START")
-					return
-				}
-				if _, endOK := parseOffsetInstant(weekEnd); !endOK {
-					wiretime.InvalidInstantParam(w, "weekEnd", "INVALID_WEEK_END")
-					return
-				}
-				// 以 weekStart 归一到周日开头的工作周期，不信任原始成对区间：
-				// 周内任意日期都解析到同一条计划行。日历按 weekStart 自带偏移读。
-				periodStart, periodEnd = weekPeriodRange(startInstant)
-			default:
-				respond.JSON(w, http.StatusBadRequest, respond.ErrorBody{Error: "For week scope, provide either date or weekStart+weekEnd"})
-				return
-			}
-		} else {
-			switch {
-			case month != "":
-				instant, ok := parseOffsetInstant(month)
-				if !ok {
-					wiretime.InvalidInstantParam(w, "month", "INVALID_MONTH")
-					return
-				}
-				_, periodStart, periodEnd = monthPeriodRange(instant)
-			case dateParam != "":
-				date, ok := parseOffsetInstant(dateParam)
-				if !ok {
-					wiretime.InvalidInstantParam(w, "date", "INVALID_DATE")
-					return
-				}
-				_, periodStart, periodEnd = monthPeriodRange(date)
-			default:
-				respond.JSON(w, http.StatusBadRequest, respond.ErrorBody{Error: "For month scope, provide either month or date"})
-				return
-			}
-		}
-
-		ctx := r.Context()
-		q := deps.Queries
-
-		planRow, found, err := getPlanByPeriod(ctx, q, scope, periodStart, periodEnd)
+		result, err := List(r.Context(), deps.Queries, params, 0, 0)
 		if err != nil {
-			log.Printf("Error fetching plans: %v", err)
-			respond.Error(w, http.StatusInternalServerError, "Failed to fetch plans", "FETCH_ERROR")
+			operationError(w, err, "Failed to fetch plans", "FETCH_ERROR")
 			return
 		}
-
-		if !found {
-			if scope == "month" {
-				candidates, err := attachCandidates(ctx, q, periodStart, periodEnd)
-				if err != nil {
-					log.Printf("Error fetching plans: %v", err)
-					respond.Error(w, http.StatusInternalServerError, "Failed to fetch plans", "FETCH_ERROR")
-					return
-				}
-				respond.JSON(w, http.StatusOK, struct {
-					Plan             *planJSON                  `json:"plan"`
-					Items            []monthItemJSON            `json:"items"`
-					AttachCandidates []attachCandidateGroupJSON `json:"attachCandidates"`
-				}{Plan: nil, Items: []monthItemJSON{}, AttachCandidates: candidates})
-				return
-			}
-			respond.JSON(w, http.StatusOK, struct {
-				Plan  *planJSON      `json:"plan"`
-				Items []weekItemJSON `json:"items"`
-			}{Plan: nil, Items: []weekItemJSON{}})
-			return
-		}
-
-		items, err := q.ListPlanItemsByPlanID(ctx, planRow.ID)
-		if err != nil {
-			log.Printf("Error fetching plans: %v", err)
-			respond.Error(w, http.StatusInternalServerError, "Failed to fetch plans", "FETCH_ERROR")
-			return
-		}
-
-		if scope == "month" {
-			reviewItems, candidates, err := composeMonthReview(ctx, q, planRow, items)
-			if err != nil {
-				log.Printf("Error fetching plans: %v", err)
-				respond.Error(w, http.StatusInternalServerError, "Failed to fetch plans", "FETCH_ERROR")
-				return
-			}
-			respond.JSON(w, http.StatusOK, struct {
-				Plan             planJSON                   `json:"plan"`
-				Items            []monthItemJSON            `json:"items"`
-				AttachCandidates []attachCandidateGroupJSON `json:"attachCandidates"`
-			}{Plan: toPlanJSON(planRow), Items: reviewItems, AttachCandidates: candidates})
-			return
-		}
-
-		// week：每个条目补链式聚合的兑现数与评论数。两者都是链式聚合：
-		// 顺延后继显示祖先的工作与笔记，与它展开的分区一致。
-		withCounts := make([]weekItemJSON, 0, len(items))
-		for _, item := range items {
-			fulfillment, err := fulfillmentCount(ctx, q, item.ID)
-			if err != nil {
-				log.Printf("Error fetching plans: %v", err)
-				respond.Error(w, http.StatusInternalServerError, "Failed to fetch plans", "FETCH_ERROR")
-				return
-			}
-			comments, err := chainCommentCount(ctx, q, item.ID)
-			if err != nil {
-				log.Printf("Error fetching plans: %v", err)
-				respond.Error(w, http.StatusInternalServerError, "Failed to fetch plans", "FETCH_ERROR")
-				return
-			}
-			withCounts = append(withCounts, weekItemJSON{
-				planItemJSON:     toPlanItemJSON(item),
-				FulfillmentCount: fulfillment,
-				CommentCount:     comments,
-			})
-		}
-		respond.JSON(w, http.StatusOK, struct {
-			Plan  planJSON       `json:"plan"`
-			Items []weekItemJSON `json:"items"`
-		}{Plan: toPlanJSON(planRow), Items: withCounts})
+		respond.JSON(w, http.StatusOK, result)
 	}
 }
 
@@ -574,7 +563,7 @@ func composeMonthReview(ctx context.Context, q *db.Queries, planRow db.PeriodPla
 		directFulfillmentCount := len(directEventIDs)
 
 		items = append(items, monthItemJSON{
-			planItemJSON:             toPlanItemJSON(item),
+			Item:                     toPlanItemJSON(item),
 			DirectFulfillmentCount:   directFulfillmentCount,
 			IndirectFulfillmentCount: indirectFulfillmentCount,
 			FulfillmentCount:         directFulfillmentCount + indirectFulfillmentCount,

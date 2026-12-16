@@ -638,7 +638,13 @@ function WriteReceiptCard({ value, path, disabled, onReceipt }: {
 }) {
   const [undoing, setUndoing] = useState(false)
   const [error, setError] = useState('')
-  const { content, eventTime } = value.result
+  const eventTime = value.operation === 'events.create' ? value.result.eventTime : undefined
+  const title = {
+    'events.create': 'Manual event',
+    'plans.create': 'Plan item',
+    'plan_comments.add': 'Plan item comment',
+  }[value.operation]
+  const content = value.operation === 'plans.create' ? value.result.text : value.result.content
 
   async function undo() {
     setUndoing(true)
@@ -658,8 +664,9 @@ function WriteReceiptCard({ value, path, disabled, onReceipt }: {
   return (
     <article className={`${styles.receipt} ${styles.writeReceipt}`}>
       <div>
-        <h3>Manual event #{value.resourceId}</h3>
-        <time className={styles.evidence} dateTime={eventTime}>{formatSystemDateTime(eventTime)}</time>
+        <h3>{title} #{value.resourceId}</h3>
+        {eventTime && <time className={styles.evidence} dateTime={eventTime}>{formatSystemDateTime(eventTime)}</time>}
+        {value.operation === 'plan_comments.add' && <p className={styles.evidence}>Plan item #{value.result.planItemId}</p>}
       </div>
       <p>{content}</p>
       {value.undoneAt ? <p role="status" className={styles.status}>Undone</p>

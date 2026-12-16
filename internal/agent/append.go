@@ -23,7 +23,7 @@ const (
 )
 
 var (
-	ErrUndoConflict  = errors.New("The appended event has changed or is no longer available.")
+	ErrUndoConflict  = errors.New("The appended record has changed or is no longer available.")
 	errAppendQuota   = errors.New("This turn has already added five records.")
 	errAppendStopped = errors.New("This turn is no longer running.")
 )
@@ -135,26 +135,12 @@ func (s *Service) appendManualEvent(
 		Content string
 		Time    *int64
 	}{params.Content, eventSeconds})
-	fingerprint := sha256.Sum256(canonical)
-	key := db.FindAgentWriteReceiptParams{
-		TurnID: turn.ID, Operation: eventCreateOperation, RequestKey: hex.EncodeToString(fingerprint[:]),
-	}
-	useReceipt := func(row db.AgentWriteReceipt) {
-		receipt := writeReceiptFromRow(row)
-		record.WriteReceiptID = receipt.ID
-		record.writeReceipt = &receipt
-	}
+	key := appendKey(turn.ID, eventCreateOperation, canonical)
 	userMessage := strings.Join(strings.Fields(turn.Message), " ")
 	contentFromUser := strings.Contains(userMessage, strings.Join(strings.Fields(params.Content), " "))
 	timeFromUser := params.EventTime == nil || strings.Contains(userMessage, *params.EventTime)
 	if evidence != nil && (!contentFromUser || !timeFromUser) {
-		// A retry after a read still returns an append that already succeeded.
-		existing, err := s.queries.FindAgentWriteReceipt(ctx, key)
-		if err == nil {
-			useReceipt(existing)
-			return save(s.queries)
-		}
-		if !errors.Is(err, sql.ErrNoRows) {
+		if found, err := s.reuseAppend(ctx, record, key, save); found || err != nil {
 			return err
 		}
 		// Bind the effective time to this request while review is pending.
@@ -165,45 +151,82 @@ func (s *Service) appendManualEvent(
 			eventCreateParams{Content: params.Content, EventTime: eventTime.Unix()}, reason, evidence, save)
 	}
 
+	return s.executeAppend(ctx, prepared.sessionID, record, key, reason, now, save, func(tx *db.Queries) (int64, any, error) {
+		event, err := events.CreateManualEvent(ctx, tx, params.Content, eventTime, now)
+		return event.ID, event, err
+	})
+}
+
+func appendKey(turnID int64, operation string, canonical []byte) db.FindAgentWriteReceiptParams {
+	fingerprint := sha256.Sum256(canonical)
+	return db.FindAgentWriteReceiptParams{
+		TurnID: turnID, Operation: operation, RequestKey: hex.EncodeToString(fingerprint[:]),
+	}
+}
+
+func (record *ToolRecord) useWriteReceipt(row db.AgentWriteReceipt) {
+	receipt := writeReceiptFromRow(row)
+	record.WriteReceiptID = receipt.ID
+	record.writeReceipt = &receipt
+}
+
+// An append can be retried after subsequent reads have introduced untrusted evidence.
+func (s *Service) reuseAppend(ctx context.Context, record *ToolRecord, key db.FindAgentWriteReceiptParams, save func(*db.Queries) error) (bool, error) {
+	existing, err := s.queries.FindAgentWriteReceipt(ctx, key)
+	switch {
+	case err == nil:
+		record.useWriteReceipt(existing)
+		return true, save(s.queries)
+	case errors.Is(err, sql.ErrNoRows):
+		return false, nil
+	default:
+		return false, err
+	}
+}
+
+func (s *Service) executeAppend(
+	ctx context.Context, sessionID int64, record *ToolRecord, key db.FindAgentWriteReceiptParams,
+	reason string, now time.Time, save func(*db.Queries) error, apply func(*db.Queries) (int64, any, error),
+) error {
 	err := s.queries.InImmediateTx(ctx, func(tx *db.Queries) error {
 		row, err := tx.FindAgentWriteReceipt(ctx, key)
 		if err == nil {
-			useReceipt(row)
+			record.useWriteReceipt(row)
 			return save(tx)
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		source, err := tx.GetAgentTurn(ctx, db.GetAgentTurnParams{SessionID: prepared.sessionID, ID: turn.ID})
+		source, err := tx.GetAgentTurn(ctx, db.GetAgentTurnParams{SessionID: sessionID, ID: key.TurnID})
 		if err != nil {
 			return err
 		}
 		if source.Status != "running" {
 			return errAppendStopped
 		}
-		added, err := tx.CountAgentWriteReceipts(ctx, turn.ID)
+		added, err := tx.CountAgentWriteReceipts(ctx, key.TurnID)
 		if err != nil {
 			return err
 		}
 		if added >= maxAppendRecords {
 			return errAppendQuota
 		}
-		event, err := events.CreateManualEvent(ctx, tx, params.Content, eventTime, now)
+		id, value, err := apply(tx)
 		if err != nil {
 			return err
 		}
-		result, err := json.Marshal(event)
+		result, err := json.Marshal(value)
 		if err != nil {
 			return err
 		}
 		row, err = tx.CreateAgentWriteReceipt(ctx, db.CreateAgentWriteReceiptParams{
-			TurnID: turn.ID, Operation: key.Operation, RequestKey: key.RequestKey,
-			ResourceID: event.ID, ResultJson: string(result), Reason: reason, CreatedAt: now.UnixMilli(),
+			TurnID: key.TurnID, Operation: key.Operation, RequestKey: key.RequestKey,
+			ResourceID: id, ResultJson: string(result), Reason: reason, CreatedAt: now.UnixMilli(),
 		})
 		if err != nil {
 			return err
 		}
-		useReceipt(row)
+		record.useWriteReceipt(row)
 		return save(tx)
 	})
 	switch {
@@ -215,6 +238,12 @@ func (s *Service) appendManualEvent(
 		return nil
 	case errors.Is(err, errAppendStopped):
 		return err
+	case errors.Is(err, sql.ErrNoRows):
+		record.Error = "The target no longer exists."
+		return nil
+	case isPlanInputError(err):
+		record.Error = err.Error()
+		return nil
 	}
 
 	// The request can end during COMMIT. Check the receipt independently of
@@ -225,14 +254,14 @@ func (s *Service) appendManualEvent(
 	row, rowsErr := s.queries.FindAgentWriteReceipt(verifyCtx, key)
 	switch {
 	case rowsErr == nil:
-		useReceipt(row)
+		record.useWriteReceipt(row)
 		return nil
 	case errors.Is(rowsErr, sql.ErrNoRows):
-		log.Printf("Agent turn %d could not append event: %v", turn.ID, err)
-		record.Error = "Could not record the manual event."
+		log.Printf("Agent turn %d could not append via %s: %v", key.TurnID, key.Operation, err)
+		record.Error = "Could not save " + key.Operation + "."
 		return nil
 	default:
-		return fmt.Errorf("could not verify Agent turn %d append receipt: %w", turn.ID, rowsErr)
+		return fmt.Errorf("could not verify Agent turn %d append receipt: %w", key.TurnID, rowsErr)
 	}
 }
 
@@ -266,7 +295,7 @@ func (s *Service) UndoWriteReceipt(ctx context.Context, sessionID, receiptID int
 			receipt = writeReceiptFromRow(row)
 			return nil
 		}
-		if row.Operation != eventCreateOperation || row.Modified {
+		if row.Modified {
 			return ErrUndoConflict
 		}
 		turn, err := tx.GetAgentTurn(ctx, db.GetAgentTurnParams{SessionID: sessionID, ID: row.TurnID})
@@ -276,7 +305,14 @@ func (s *Service) UndoWriteReceipt(ctx context.Context, sessionID, receiptID int
 		if turn.Status == "running" {
 			return ErrConflict
 		}
-		err = events.DeleteManualEvent(ctx, tx, row.ResourceID, true)
+		switch row.Operation {
+		case eventCreateOperation:
+			err = events.DeleteManualEvent(ctx, tx, row.ResourceID, true)
+		case planCreateOperation, planCommentAddOperation:
+			err = undoPlanAppend(ctx, tx, row, s.now().Unix())
+		default:
+			return ErrUndoConflict
+		}
 		switch {
 		case errors.Is(err, sql.ErrNoRows), errors.Is(err, events.ErrNotManual):
 			return ErrUndoConflict
