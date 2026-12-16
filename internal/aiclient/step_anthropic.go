@@ -232,7 +232,7 @@ func (p *anthropicStepProvider) buildRequest(ctx context.Context, req StepReques
 	// 该版本 SDK 的参数结构对齐 2026-10-21 API，已不暴露 temperature；ADR-0027
 	// 要求用 2023-06-01 保留采样参数，因此这里在序列化后的 body 上补写。
 	var samplingOptions []option.RequestOption
-	if !req.OmitTemperature && !capabilities.rejectsSamplingParameters {
+	if !req.OmitTemperature && req.ReasoningEffort == "" && !capabilities.rejectsSamplingParameters {
 		if value, isNull := temperatureJSON(req.Temperature); isNull {
 			// JSON.stringify(NaN) === null
 			samplingOptions = append(samplingOptions, option.WithJSONSet("temperature", nil))
@@ -277,6 +277,9 @@ func (p *anthropicStepProvider) buildRequest(ctx context.Context, req StepReques
 		opts = append(opts, option.WithHeader(key, value))
 	}
 	opts = append(opts, samplingOptions...)
+	for key, value := range ReasoningFields(ProtocolAnthropic, req.ReasoningEffort) {
+		opts = append(opts, option.WithJSONSet(key, value))
+	}
 	return params, opts, nil
 }
 

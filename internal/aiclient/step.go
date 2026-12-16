@@ -88,6 +88,7 @@ type StepRequest struct {
 	FunctionOutputs []FunctionOutputItem
 	Temperature     float64
 	OmitTemperature bool
+	ReasoningEffort string
 	MaxOutputTokens int64
 	// PreviousResponseID 由引擎从上一步 StepResult.ResponseID 透传；responses
 	// 适配器默认用它链式续轮。为空时按首步处理。

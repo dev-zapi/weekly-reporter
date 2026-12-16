@@ -76,9 +76,10 @@ func New(cfg Config) *Client { return &Client{cfg: cfg} }
 //     JSON.stringify(NaN) 语义序列化成 null。
 //   - Schema：JSON Schema（zod schema 的 draft-07 输出）。
 type ObjectRequest struct {
-	Prompt      string
-	Temperature float64
-	Schema      json.RawMessage
+	Prompt          string
+	Temperature     float64
+	OmitTemperature bool
+	Schema          json.RawMessage
 }
 
 // GenerateObject 发一次结构化输出请求，返回模型给出的对象 JSON 文本。

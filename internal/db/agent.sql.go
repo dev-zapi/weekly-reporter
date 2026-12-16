@@ -14,7 +14,7 @@ UPDATE agent_sessions
 SET version = version + 1, updated_at = ?1,
     title = CASE WHEN version = 0 THEN ?2 ELSE title END
 WHERE id = ?3
-RETURNING id, title, instructions, version, created_at, updated_at
+RETURNING id, title, instructions, version, created_at, updated_at, archived
 `
 
 type AdvanceAgentSessionParams struct {
@@ -33,6 +33,7 @@ func (q *Queries) AdvanceAgentSession(ctx context.Context, arg AdvanceAgentSessi
 		&i.Version,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Archived,
 	)
 	return i, err
 }
@@ -40,7 +41,7 @@ func (q *Queries) AdvanceAgentSession(ctx context.Context, arg AdvanceAgentSessi
 const createAgentSession = `-- name: CreateAgentSession :one
 INSERT INTO agent_sessions (title, instructions, created_at, updated_at)
 VALUES (?1, ?2, ?3, ?3)
-RETURNING id, title, instructions, version, created_at, updated_at
+RETURNING id, title, instructions, version, created_at, updated_at, archived
 `
 
 type CreateAgentSessionParams struct {
@@ -59,38 +60,46 @@ func (q *Queries) CreateAgentSession(ctx context.Context, arg CreateAgentSession
 		&i.Version,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Archived,
 	)
 	return i, err
 }
 
 const createAgentTurn = `-- name: CreateAgentTurn :one
 INSERT INTO agent_turns (
-    session_id, sequence, client_submission_id, message, time_zone, status, protocol, model, created_at
-) VALUES (?, ?, ?, ?, ?, 'running', ?, ?, ?)
-RETURNING id, session_id, sequence, client_submission_id, message, time_zone, status, protocol, model, steps_json, error_message, created_at, finished_at
+    session_id, sequence, client_submission_id, message, time_zone, status, protocol, model, created_at, expected_session_version, model_parameters_json
+) VALUES (
+    ?1,
+    (SELECT coalesce(max(sequence), 0) + 1 FROM agent_turns WHERE session_id = ?1),
+    ?2, ?3, ?4, 'running',
+    ?5, ?6, ?7, ?8, ?9
+)
+RETURNING id, session_id, sequence, client_submission_id, message, time_zone, status, protocol, model, steps_json, error_message, created_at, finished_at, expected_session_version, model_parameters_json
 `
 
 type CreateAgentTurnParams struct {
-	SessionID          int64  `json:"session_id"`
-	Sequence           int64  `json:"sequence"`
-	ClientSubmissionID string `json:"client_submission_id"`
-	Message            string `json:"message"`
-	TimeZone           string `json:"time_zone"`
-	Protocol           string `json:"protocol"`
-	Model              string `json:"model"`
-	CreatedAt          int64  `json:"created_at"`
+	SessionID              int64   `json:"session_id"`
+	ClientSubmissionID     string  `json:"client_submission_id"`
+	Message                string  `json:"message"`
+	TimeZone               string  `json:"time_zone"`
+	Protocol               string  `json:"protocol"`
+	Model                  string  `json:"model"`
+	CreatedAt              int64   `json:"created_at"`
+	ExpectedSessionVersion int64   `json:"expected_session_version"`
+	ModelParametersJson    *string `json:"model_parameters_json"`
 }
 
 func (q *Queries) CreateAgentTurn(ctx context.Context, arg CreateAgentTurnParams) (AgentTurn, error) {
 	row := q.db.QueryRowContext(ctx, createAgentTurn,
 		arg.SessionID,
-		arg.Sequence,
 		arg.ClientSubmissionID,
 		arg.Message,
 		arg.TimeZone,
 		arg.Protocol,
 		arg.Model,
 		arg.CreatedAt,
+		arg.ExpectedSessionVersion,
+		arg.ModelParametersJson,
 	)
 	var i AgentTurn
 	err := row.Scan(
@@ -107,8 +116,19 @@ func (q *Queries) CreateAgentTurn(ctx context.Context, arg CreateAgentTurnParams
 		&i.ErrorMessage,
 		&i.CreatedAt,
 		&i.FinishedAt,
+		&i.ExpectedSessionVersion,
+		&i.ModelParametersJson,
 	)
 	return i, err
+}
+
+const deleteAgentSession = `-- name: DeleteAgentSession :exec
+DELETE FROM agent_sessions WHERE id = ?
+`
+
+func (q *Queries) DeleteAgentSession(ctx context.Context, id int64) error {
+	_, err := q.db.ExecContext(ctx, deleteAgentSession, id)
+	return err
 }
 
 const finishAgentTurn = `-- name: FinishAgentTurn :exec
@@ -137,7 +157,7 @@ func (q *Queries) FinishAgentTurn(ctx context.Context, arg FinishAgentTurnParams
 }
 
 const getAgentSession = `-- name: GetAgentSession :one
-SELECT id, title, instructions, version, created_at, updated_at FROM agent_sessions WHERE id = ?
+SELECT id, title, instructions, version, created_at, updated_at, archived FROM agent_sessions WHERE id = ?
 `
 
 func (q *Queries) GetAgentSession(ctx context.Context, id int64) (AgentSession, error) {
@@ -150,12 +170,13 @@ func (q *Queries) GetAgentSession(ctx context.Context, id int64) (AgentSession, 
 		&i.Version,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Archived,
 	)
 	return i, err
 }
 
 const getAgentTurn = `-- name: GetAgentTurn :one
-SELECT id, session_id, sequence, client_submission_id, message, time_zone, status, protocol, model, steps_json, error_message, created_at, finished_at FROM agent_turns WHERE session_id = ? AND id = ?
+SELECT id, session_id, sequence, client_submission_id, message, time_zone, status, protocol, model, steps_json, error_message, created_at, finished_at, expected_session_version, model_parameters_json FROM agent_turns WHERE session_id = ? AND id = ?
 `
 
 type GetAgentTurnParams struct {
@@ -180,12 +201,14 @@ func (q *Queries) GetAgentTurn(ctx context.Context, arg GetAgentTurnParams) (Age
 		&i.ErrorMessage,
 		&i.CreatedAt,
 		&i.FinishedAt,
+		&i.ExpectedSessionVersion,
+		&i.ModelParametersJson,
 	)
 	return i, err
 }
 
 const getAgentTurnBySubmission = `-- name: GetAgentTurnBySubmission :one
-SELECT id, session_id, sequence, client_submission_id, message, time_zone, status, protocol, model, steps_json, error_message, created_at, finished_at FROM agent_turns WHERE session_id = ? AND client_submission_id = ?
+SELECT id, session_id, sequence, client_submission_id, message, time_zone, status, protocol, model, steps_json, error_message, created_at, finished_at, expected_session_version, model_parameters_json FROM agent_turns WHERE session_id = ? AND client_submission_id = ?
 `
 
 type GetAgentTurnBySubmissionParams struct {
@@ -210,6 +233,8 @@ func (q *Queries) GetAgentTurnBySubmission(ctx context.Context, arg GetAgentTurn
 		&i.ErrorMessage,
 		&i.CreatedAt,
 		&i.FinishedAt,
+		&i.ExpectedSessionVersion,
+		&i.ModelParametersJson,
 	)
 	return i, err
 }
@@ -226,19 +251,21 @@ func (q *Queries) HasActiveAgentTurn(ctx context.Context, sessionID int64) (int6
 }
 
 const listAgentSessions = `-- name: ListAgentSessions :many
-SELECT id, title, instructions, version, created_at, updated_at FROM agent_sessions
-WHERE (?1 = 0 OR id < ?1)
+SELECT id, title, instructions, version, created_at, updated_at, archived FROM agent_sessions
+WHERE archived = ?1
+  AND (?2 = 0 OR id < ?2)
 ORDER BY id DESC
-LIMIT ?2
+LIMIT ?3
 `
 
 type ListAgentSessionsParams struct {
+	Archived bool        `json:"archived"`
 	BeforeID interface{} `json:"before_id"`
 	PageSize int64       `json:"page_size"`
 }
 
 func (q *Queries) ListAgentSessions(ctx context.Context, arg ListAgentSessionsParams) ([]AgentSession, error) {
-	rows, err := q.db.QueryContext(ctx, listAgentSessions, arg.BeforeID, arg.PageSize)
+	rows, err := q.db.QueryContext(ctx, listAgentSessions, arg.Archived, arg.BeforeID, arg.PageSize)
 	if err != nil {
 		return nil, err
 	}
@@ -253,6 +280,7 @@ func (q *Queries) ListAgentSessions(ctx context.Context, arg ListAgentSessionsPa
 			&i.Version,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Archived,
 		); err != nil {
 			return nil, err
 		}
@@ -268,7 +296,7 @@ func (q *Queries) ListAgentSessions(ctx context.Context, arg ListAgentSessionsPa
 }
 
 const listAgentTurns = `-- name: ListAgentTurns :many
-SELECT id, session_id, sequence, client_submission_id, message, time_zone, status, protocol, model, steps_json, error_message, created_at, finished_at FROM agent_turns
+SELECT id, session_id, sequence, client_submission_id, message, time_zone, status, protocol, model, steps_json, error_message, created_at, finished_at, expected_session_version, model_parameters_json FROM agent_turns
 WHERE session_id = ?1
   AND (?2 = 0 OR sequence < ?2)
 ORDER BY sequence DESC
@@ -304,6 +332,8 @@ func (q *Queries) ListAgentTurns(ctx context.Context, arg ListAgentTurnsParams) 
 			&i.ErrorMessage,
 			&i.CreatedAt,
 			&i.FinishedAt,
+			&i.ExpectedSessionVersion,
+			&i.ModelParametersJson,
 		); err != nil {
 			return nil, err
 		}
@@ -341,4 +371,39 @@ type SaveAgentTurnStepsParams struct {
 func (q *Queries) SaveAgentTurnSteps(ctx context.Context, arg SaveAgentTurnStepsParams) error {
 	_, err := q.db.ExecContext(ctx, saveAgentTurnSteps, arg.StepsJson, arg.ID)
 	return err
+}
+
+const updateAgentSession = `-- name: UpdateAgentSession :one
+UPDATE agent_sessions
+SET title = ?1, archived = ?2,
+    version = version + 1, updated_at = ?3
+WHERE id = ?4
+RETURNING id, title, instructions, version, created_at, updated_at, archived
+`
+
+type UpdateAgentSessionParams struct {
+	Title     string `json:"title"`
+	Archived  bool   `json:"archived"`
+	UpdatedAt int64  `json:"updated_at"`
+	ID        int64  `json:"id"`
+}
+
+func (q *Queries) UpdateAgentSession(ctx context.Context, arg UpdateAgentSessionParams) (AgentSession, error) {
+	row := q.db.QueryRowContext(ctx, updateAgentSession,
+		arg.Title,
+		arg.Archived,
+		arg.UpdatedAt,
+		arg.ID,
+	)
+	var i AgentSession
+	err := row.Scan(
+		&i.ID,
+		&i.Title,
+		&i.Instructions,
+		&i.Version,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Archived,
+	)
+	return i, err
 }

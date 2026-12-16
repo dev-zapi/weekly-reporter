@@ -569,3 +569,60 @@ func TestAnnotationThreadMigrationIndexesExistingCitations(t *testing.T) {
 		t.Fatalf("indexed event IDs = %s, want 7,10,12", *ids)
 	}
 }
+
+func TestModelParameterMigrationBackfillsLegacyConnection(t *testing.T) {
+	ctx := context.Background()
+	db := newDB(t)
+	full, err := migrate.DefaultCorpus()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var whens []int64
+	var tags []string
+	baselineSQL := make(map[string]string)
+	for _, entry := range full.Entries() {
+		if entry.Tag == "0046_shared_model_parameters" {
+			break
+		}
+		whens = append(whens, entry.When)
+		tags = append(tags, entry.Tag)
+		baselineSQL[entry.Tag] = string(entry.SQL)
+	}
+	baseline := testCorpus(t, whens, tags, baselineSQL)
+	if _, err := baseline.Migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`
+		INSERT INTO ai_config (protocol, api_url, api_key, model, created_at, updated_at)
+		VALUES ('openai-compatible', 'https://provider.example/v1', 'key', 'legacy-model', 1, 1);
+		INSERT INTO ai_styles (key, label, system_prompt, temperature, created_at, updated_at)
+		VALUES ('legacy', 'Legacy style', 'Write briefly.', '0.7', 1, 1);
+		INSERT INTO agent_sessions (id, title, instructions, created_at, updated_at)
+		VALUES (1, 'Legacy session', 'Instructions', 1, 1);
+		INSERT INTO agent_turns (session_id, sequence, client_submission_id, message, time_zone, status, protocol, model, created_at)
+		VALUES (1, 1, 'first', 'Question', 'UTC', 'completed', 'openai-compatible', 'legacy-model', 1);
+	`); err != nil {
+		t.Fatal(err)
+	}
+	applied, err := full.Migrate(ctx, db)
+	if err != nil || applied != full.Len()-baseline.Len() {
+		t.Fatalf("apply model migration: count %d, error %v", applied, err)
+	}
+	var protocol, apiURL, apiKey, model, verified, enabled, historicalTemperature string
+	var temperature *float64
+	var historicalParameters *string
+	err = db.QueryRow(`
+		SELECT c.protocol, c.api_url, c.api_key, c.model, p.temperature, p.verified_efforts_json, p.enabled_efforts_json,
+		       (SELECT temperature FROM ai_styles WHERE key = 'legacy'), (SELECT model_parameters_json FROM agent_turns)
+		FROM ai_config c
+		JOIN ai_model_parameters p ON p.protocol = c.protocol AND p.api_url = c.api_url AND p.model = c.model
+	`).Scan(&protocol, &apiURL, &apiKey, &model, &temperature, &verified, &enabled, &historicalTemperature, &historicalParameters)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if protocol != "openai-compatible" || apiURL != "https://provider.example/v1" || apiKey != "key" || model != "legacy-model" ||
+		temperature != nil || verified != "[]" || enabled != "[]" || historicalTemperature != "0.7" || historicalParameters != nil {
+		t.Fatal("migration did not preserve the connection and historical records with empty new model parameters")
+	}
+}

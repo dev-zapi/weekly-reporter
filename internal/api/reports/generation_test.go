@@ -190,8 +190,8 @@ func TestGenerateReportSendsOnlyTheSelectedLeadershipDraft(t *testing.T) {
 	if request["model"] != "mock-model" {
 		t.Fatalf("model = %v", request["model"])
 	}
-	if temperature, ok := request["temperature"].(float64); !ok || temperature != 0.3 {
-		t.Fatalf("temperature = %v, want 0.3 (formal style)", request["temperature"])
+	if temperature, sent := request["temperature"]; sent {
+		t.Fatalf("legacy style temperature was sent: %v", temperature)
 	}
 	prompt := promptText(t, request)
 	for _, want := range []string{"- 领导可见事项", "# 本周工作", "受众版本：领导版"} {

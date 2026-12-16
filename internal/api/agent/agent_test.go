@@ -17,19 +17,19 @@ import (
 	"github.com/dev-zapi/weekly-reporter/internal/db/dbtest"
 )
 
-type waitingModel struct{ started chan<- struct{} }
+type waitingModel struct{ started chan<- aiclient.StepRequest }
 
-func (model waitingModel) RunStep(ctx context.Context, _ aiclient.StepRequest, emit func(aiclient.Event) error) (*aiclient.StepResult, error) {
+func (model waitingModel) RunStep(ctx context.Context, request aiclient.StepRequest, emit func(aiclient.Event) error) (*aiclient.StepResult, error) {
 	if err := emit(aiclient.Event{Kind: aiclient.EventTextDelta, Text: "Partial response."}); err != nil {
 		return nil, err
 	}
-	model.started <- struct{}{}
+	model.started <- request
 	<-ctx.Done()
 	return nil, ctx.Err()
 }
 
 func TestAgentTurnAdmissionReplayAndStop(t *testing.T) {
-	started := make(chan struct{}, 1)
+	started := make(chan aiclient.StepRequest, 1)
 	router := api.NewRouter(api.Options{
 		Auth: auth.Options{Disabled: true}, Queries: db.New(dbtest.New(t)),
 		EngineProvider: func(aiclient.Config, []aiclient.Tool, ...aiclient.StepOption) aiclient.StepProvider {
@@ -45,7 +45,7 @@ func TestAgentTurnAdmissionReplayAndStop(t *testing.T) {
 		return rec
 	}
 
-	config := request(http.MethodPut, "/api/settings/ai", `{"model":"scripted","protocol":"openai-compatible","apiUrl":"http://127.0.0.1/v1","apiKey":"scripted"}`)
+	config := request(http.MethodPut, "/api/settings/ai", `{"model":"scripted","protocol":"openai-compatible","apiUrl":"http://127.0.0.1/v1","apiKey":"scripted","temperature":0}`)
 	if config.Code != http.StatusOK {
 		t.Fatalf("configure model: %d %s", config.Code, config.Body)
 	}
@@ -59,12 +59,15 @@ func TestAgentTurnAdmissionReplayAndStop(t *testing.T) {
 	}
 	sessionPath := "/api/agent/sessions/" + strconv.FormatInt(session.ID, 10)
 	turnsPath := sessionPath + "/turns"
-	submission := `{"message":"Yesterday’s work","timeZone":"America/New_York","expectedSessionVersion":0,"clientSubmissionId":"first"}`
+	submission := `{"message":"Yesterday’s work","timeZone":"America/New_York","expectedSessionVersion":0,"clientSubmissionId":"first","reasoningEffort":"medium"}`
 
 	first := make(chan *httptest.ResponseRecorder, 1)
 	go func() { first <- request(http.MethodPost, turnsPath, submission) }()
 	select {
-	case <-started:
+	case modelRequest := <-started:
+		if modelRequest.OmitTemperature || modelRequest.Temperature != 0 {
+			t.Fatalf("actual model sampling = %+v", modelRequest)
+		}
 	case res := <-first:
 		t.Fatalf("turn exited before the model started: %d %s", res.Code, res.Body)
 	case <-ctx.Done():
@@ -83,9 +86,29 @@ func TestAgentTurnAdmissionReplayAndStop(t *testing.T) {
 	if changed.Code != http.StatusConflict {
 		t.Fatalf("changed replay: %d %s", changed.Code, changed.Body)
 	}
+	changedEffort := request(http.MethodPost, turnsPath, strings.Replace(submission, "medium", "high", 1))
+	if changedEffort.Code != http.StatusConflict {
+		t.Fatalf("changed reasoning effort replay: %d %s", changedEffort.Code, changedEffort.Body)
+	}
 	another := request(http.MethodPost, turnsPath, `{"message":"A second turn","timeZone":"America/New_York","expectedSessionVersion":1,"clientSubmissionId":"second"}`)
 	if another.Code != http.StatusConflict {
 		t.Fatalf("parallel submission: %d %s", another.Code, another.Body)
+	}
+	archiveWhileRunning := request(http.MethodPatch, sessionPath, `{"archived":true,"expectedSessionVersion":1}`)
+	if archiveWhileRunning.Code != http.StatusConflict {
+		t.Fatalf("archive during active turn: %d %s", archiveWhileRunning.Code, archiveWhileRunning.Body)
+	}
+	deleteWhileRunning := request(http.MethodDelete, sessionPath, "")
+	if deleteWhileRunning.Code != http.StatusConflict {
+		t.Fatalf("delete during active turn: %d %s", deleteWhileRunning.Code, deleteWhileRunning.Body)
+	}
+	renamed := request(http.MethodPatch, sessionPath, `{"title":"Renamed in another window","expectedSessionVersion":1}`)
+	if renamed.Code != http.StatusOK {
+		t.Fatalf("rename during active turn: %d %s", renamed.Code, renamed.Body)
+	}
+	staleReplay := request(http.MethodPost, turnsPath, strings.Replace(submission, `"expectedSessionVersion":0`, `"expectedSessionVersion":2`, 1))
+	if staleReplay.Code != http.StatusConflict {
+		t.Fatalf("changed version for replay: %d %s", staleReplay.Code, staleReplay.Body)
 	}
 
 	turnPath := turnsPath + "/" + strconv.FormatInt(turn.ID, 10)
@@ -103,7 +126,72 @@ func TestAgentTurnAdmissionReplayAndStop(t *testing.T) {
 	}
 	persisted := request(http.MethodGet, turnPath, "")
 	if persisted.Code != http.StatusOK || !strings.Contains(persisted.Body.String(), "Partial response.") ||
-		!strings.Contains(persisted.Body.String(), `"status":"aborted"`) {
+		!strings.Contains(persisted.Body.String(), `"status":"aborted"`) ||
+		!strings.Contains(persisted.Body.String(), `"requestedReasoningEffort":"medium"`) ||
+		!strings.Contains(persisted.Body.String(), `"effortFallback":true`) ||
+		!strings.Contains(persisted.Body.String(), `"temperature":0`) {
 		t.Fatalf("load stopped turn: %d %s", persisted.Code, persisted.Body)
 	}
+	retry := request(http.MethodPost, turnsPath, submission)
+	if retry.Code != http.StatusOK || retry.Body.String() != persisted.Body.String() {
+		t.Fatalf("retry of stopped turn after session rename: %d %s", retry.Code, retry.Body)
+	}
+	stoppedAgain := request(http.MethodPost, turnPath+"/stop", "")
+	if stoppedAgain.Code != http.StatusOK || stoppedAgain.Body.String() != persisted.Body.String() {
+		t.Fatalf("repeat stop: %d %s", stoppedAgain.Code, stoppedAgain.Body)
+	}
+	deleted := request(http.MethodDelete, sessionPath, "")
+	if deleted.Code != http.StatusNoContent {
+		t.Fatalf("delete after stop: %d %s", deleted.Code, deleted.Body)
+	}
+	afterDelete := request(http.MethodGet, turnPath, "")
+	if afterDelete.Code != http.StatusNotFound {
+		t.Fatalf("turn after session deletion: %d %s", afterDelete.Code, afterDelete.Body)
+	}
+}
+
+func TestAgentSessionLifecycle(t *testing.T) {
+	router := api.NewRouter(api.Options{
+		Auth: auth.Options{Disabled: true}, Queries: db.New(dbtest.New(t)),
+	})
+	request := func(method, path, body string, status int) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, "/api/agent/sessions"+path, strings.NewReader(body))
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != status {
+			t.Fatalf("%s %s: got %d, want %d: %s", method, path, rec.Code, status, rec.Body)
+		}
+		return rec
+	}
+	created := request(http.MethodPost, "", "", http.StatusCreated)
+	var session struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.Unmarshal(created.Body.Bytes(), &session); err != nil {
+		t.Fatal(err)
+	}
+	path := "/" + strconv.FormatInt(session.ID, 10)
+	renamed := request(http.MethodPatch, path, `{"title":"Project notes","expectedSessionVersion":0}`, http.StatusOK)
+	if !strings.Contains(renamed.Body.String(), `"title":"Project notes","version":1`) {
+		t.Fatalf("rename: %s", renamed.Body)
+	}
+	request(http.MethodPatch, path, `{"archived":true,"expectedSessionVersion":0}`, http.StatusConflict)
+	archived := request(http.MethodPatch, path, `{"archived":true,"expectedSessionVersion":1}`, http.StatusOK)
+	if !strings.Contains(archived.Body.String(), `"archived":true`) {
+		t.Fatalf("archive: %s", archived.Body)
+	}
+	active := request(http.MethodGet, "?archived=false", "", http.StatusOK)
+	if strings.Contains(active.Body.String(), "Project notes") {
+		t.Fatalf("active sessions: %s", active.Body)
+	}
+	archive := request(http.MethodGet, "?archived=true", "", http.StatusOK)
+	if !strings.Contains(archive.Body.String(), "Project notes") {
+		t.Fatalf("archived sessions: %s", archive.Body)
+	}
+	request(http.MethodPost, path+"/turns", `{"message":"Write notes","timeZone":"UTC","expectedSessionVersion":2,"clientSubmissionId":"first"}`, http.StatusConflict)
+	request(http.MethodGet, path, "", http.StatusOK)
+	request(http.MethodPatch, path, `{"archived":false,"expectedSessionVersion":2}`, http.StatusOK)
+	request(http.MethodDelete, path, "", http.StatusNoContent)
+	request(http.MethodGet, path, "", http.StatusNotFound)
 }

@@ -4,19 +4,16 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"math"
 
 	"github.com/dev-zapi/weekly-reporter/internal/api/aiseed"
-	"github.com/dev-zapi/weekly-reporter/internal/api/jsnum"
 	"github.com/dev-zapi/weekly-reporter/internal/db"
 )
 
 // styleConfig 是 src/lib/ai/styles.ts 的 AIStyleConfig 在 one-shot 路径上用到的
-// 三个字段：systemPrompt / temperature 进提示词与请求参数，label 进响应体。
+// 两个字段：systemPrompt 进提示词，label 进响应体。
 type styleConfig struct {
 	Label        string
 	SystemPrompt string
-	Temperature  float64
 }
 
 // getAIStyle 复刻 getAIStyle(styleKey?)：先 ensureSeed()，再按 key 查，查不到
@@ -59,28 +56,14 @@ func (d *Deps) getStyleFromTemplate(ctx context.Context, templateID int64) (styl
 }
 
 func rowToStyleConfig(row db.AiStyle) styleConfig {
-	temperature := math.NaN()
-	if parsed, ok := jsnum.ParseFloat(row.Temperature); ok {
-		temperature = parsed
-	}
-	return styleConfig{
-		Label:        row.Label,
-		SystemPrompt: row.SystemPrompt,
-		// temperature 是 TEXT 列，TS 用 Number.parseFloat 解释。
-		Temperature: temperature,
-	}
+	return styleConfig{Label: row.Label, SystemPrompt: row.SystemPrompt}
 }
 
 // defaultStyleConfig 是 styles.ts 里「数据库里什么也没有」时的硬编码兜底：
 // 内容与内置 formal 风格一致，直接引用 aiseed 的单一副本，避免第二处漂移。
 func defaultStyleConfig() styleConfig {
 	style := aiseed.Default()
-	temperature, _ := jsnum.ParseFloat(style.Temperature)
-	return styleConfig{
-		Label:        style.Label,
-		SystemPrompt: style.SystemPrompt,
-		Temperature:  temperature,
-	}
+	return styleConfig{Label: style.Label, SystemPrompt: style.SystemPrompt}
 }
 
 // resolveStyle 复刻三条 route.ts 各自的风格选择优先级。

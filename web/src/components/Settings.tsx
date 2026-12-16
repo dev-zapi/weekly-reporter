@@ -1,4 +1,8 @@
 import { apiFetch, traceSuffix } from '@/lib/api-client'
+import {
+  loadModelPreferences, modelPreferencesChanged, reasoningEffortLabels, reasoningEfforts,
+  type ModelPreferences, type ReasoningEffort,
+} from '@/lib/model-parameters'
 
 import { useState, useEffect, useCallback } from 'react'
 import { Button } from '@/components/ui/button'
@@ -125,22 +129,45 @@ function FontSettingsTab() {
   )
 }
 
+type AIProtocol = 'openai' | 'openai-compatible' | 'anthropic'
+
 function AISettingsTab() {
-  const [protocol, setProtocol] = useState<'openai' | 'openai-compatible' | 'anthropic'>('openai-compatible')
+  const [protocol, setProtocol] = useState<AIProtocol>('openai-compatible')
   const [apiUrl, setApiUrl] = useState('')
   const [apiKey, setApiKey] = useState('')
   const [apiKeyConfigured, setApiKeyConfigured] = useState(false)
   const [model, setModel] = useState('')
   const [availableModels, setAvailableModels] = useState<string[]>([])
+  const [connection, setConnection] = useState<{ protocol: AIProtocol; apiUrl: string; model: string }>()
+  const [modelPreferences, setModelPreferences] = useState<ModelPreferences[]>([])
+  const [temperature, setTemperature] = useState('')
+  const [enabledEfforts, setEnabledEfforts] = useState<ReasoningEffort[]>([])
+  const [effortToVerify, setEffortToVerify] = useState<ReasoningEffort>('medium')
+  const [verifying, setVerifying] = useState(false)
+  const [verification, setVerification] = useState<{ ok: boolean; message: string }>()
   const [loading, setLoading] = useState(false)
   const [testing, setTesting] = useState(false)
   const [testResult, setTestResult] = useState<{ ok: boolean; error?: string } | null>(null)
   const [saved, setSaved] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
 
+  const sameProvider = connection?.protocol === protocol && connection.apiUrl === apiUrl
+  const selectedPreferences = sameProvider ? modelPreferences.find((item) => item.model === model) : undefined
+  const temperatureLimit = selectedPreferences ? selectedPreferences.temperatureLimit : protocol === 'anthropic' ? 1 : 2
+  const verifiedEfforts = selectedPreferences?.verifiedEfforts ?? []
+  const canVerify = sameProvider && connection.model === model && !apiKey
+  const verificationLevels = protocol === 'anthropic'
+    ? reasoningEfforts.filter((effort) => effort === 'low' || effort === 'medium' || effort === 'high' || effort === 'max')
+    : reasoningEfforts
+  const displayedModels = Array.from(new Set([
+    ...availableModels,
+    ...(sameProvider ? modelPreferences.map((item) => item.model) : []),
+  ]))
+
   const loadConfig = useCallback(async () => {
     try {
-      const res = await apiFetch('/api/settings/ai')
+      const [res, params] = await Promise.all([apiFetch('/api/settings/ai'), loadModelPreferences()])
+      if (!res.ok) throw new Error('Could not load AI settings.')
       const data = await res.json()
       if (data.configured) {
         setProtocol(data.protocol)
@@ -148,12 +175,15 @@ function AISettingsTab() {
         setApiKey('')
         setApiKeyConfigured(data.apiKeyConfigured ?? false)
         setModel(data.model)
-        if (data.modelListCache) {
-          setAvailableModels(data.modelListCache)
-        }
+        setConnection({ protocol: data.protocol, apiUrl: data.apiUrl, model: data.model })
+        const preferences = params.current?.model === data.model ? params.current : undefined
+        setModelPreferences(params.models ?? (preferences ? [preferences] : []))
+        setTemperature(preferences?.temperature?.toString() ?? '')
+        setEnabledEfforts(preferences?.enabledEfforts ?? [])
+        setAvailableModels(Array.isArray(data.modelListCache) ? data.modelListCache : [])
       }
     } catch (error) {
-      console.error('Failed to load AI config:', error)
+      setSaveError(error instanceof Error ? error.message : 'Could not load AI settings.')
     }
   }, [])
 
@@ -162,7 +192,23 @@ function AISettingsTab() {
     loadConfig()
   }, [loadConfig])
 
+  function selectModel(value: string, nextProtocol = protocol, nextURL = apiUrl) {
+    setModel(value)
+    const preferences = connection?.protocol === nextProtocol && connection.apiUrl === nextURL
+      ? modelPreferences.find((item) => item.model === value)
+      : undefined
+    setTemperature(preferences?.temperature?.toString() ?? '')
+    setEnabledEfforts(preferences?.enabledEfforts ?? [])
+    setVerification(undefined)
+  }
+
   async function handleSave() {
+    const parsedTemperature = temperature.trim() ? Number(temperature) : null
+    if (parsedTemperature !== null && (temperatureLimit === undefined || !Number.isFinite(parsedTemperature) ||
+      parsedTemperature < 0 || parsedTemperature > temperatureLimit)) {
+      setSaveError('Enter a temperature in the model’s supported range.')
+      return false
+    }
     setLoading(true)
     setSaved(false)
     setSaveError(null)
@@ -170,12 +216,17 @@ function AISettingsTab() {
       const res = await apiFetch('/api/settings/ai', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ protocol, apiUrl, apiKey, model }),
+        body: JSON.stringify({
+          protocol, apiUrl, apiKey, model, temperature: parsedTemperature,
+          enabledEfforts: apiKey ? undefined : enabledEfforts,
+        }),
       })
       if (res.ok) {
         setSaved(true)
         setTimeout(() => setSaved(false), 2000)
         await loadConfig()
+        window.dispatchEvent(new Event(modelPreferencesChanged))
+        return true
       } else {
         const data = await res.json().catch(() => ({ error: 'Save failed' }))
         setSaveError((data.error ?? 'Save failed') + traceSuffix(res))
@@ -185,6 +236,30 @@ function AISettingsTab() {
       setSaveError('Network error. Check your connection.')
     } finally {
       setLoading(false)
+    }
+    return false
+  }
+
+  async function handleVerify() {
+    setVerifying(true)
+    setVerification(undefined)
+    try {
+      const res = await apiFetch('/api/settings/ai/model-parameters/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ protocol, apiUrl, model, reasoningEffort: effortToVerify }),
+      })
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}))
+        throw new Error((body.error ?? 'Verification failed.') + traceSuffix(res))
+      }
+      const params: ModelPreferences = await res.json()
+      setModelPreferences((items) => [...items.filter((item) => item.model !== model), params])
+      setVerification({ ok: true, message: `${reasoningEffortLabels[effortToVerify]} verified. Select it below and save to enable it.` })
+    } catch (cause) {
+      setVerification({ ok: false, message: cause instanceof Error ? cause.message : 'Verification failed.' })
+    } finally {
+      setVerifying(false)
     }
   }
 
@@ -217,9 +292,7 @@ function AISettingsTab() {
     setTesting(true)
     setTestResult(null)
     try {
-      if (apiKey) {
-        await handleSave()
-      }
+      if (apiKey && !await handleSave()) return
       const res = await apiFetch('/api/settings/ai/test', { method: 'POST' })
       const data = await res.json()
       setTestResult({
@@ -239,7 +312,13 @@ function AISettingsTab() {
     <div className="space-y-4">
       <div className="space-y-2">
         <Label>Protocol</Label>
-        <Select value={protocol} onValueChange={(v) => setProtocol(v as 'openai' | 'openai-compatible' | 'anthropic')}>
+        <Select value={protocol} onValueChange={(nextValue) => {
+          const value = nextValue as AIProtocol | null
+          if (value) {
+            setProtocol(value)
+            selectModel(model, value)
+          }
+        }} disabled={verifying}>
           <SelectTrigger>
             <SelectValue />
           </SelectTrigger>
@@ -259,7 +338,11 @@ function AISettingsTab() {
         <Input
           id="api-url"
           value={apiUrl}
-          onChange={(e) => setApiUrl(e.target.value)}
+          onChange={(e) => {
+            setApiUrl(e.target.value)
+            selectModel(model, protocol, e.target.value)
+          }}
+          disabled={verifying}
           placeholder={protocol === 'openai' ? 'https://api.openai.com/v1' : 'https://api.anthropic.com'}
         />
       </div>
@@ -271,6 +354,7 @@ function AISettingsTab() {
           type="password"
           value={apiKey}
           onChange={(e) => setApiKey(e.target.value)}
+          disabled={verifying}
           placeholder="sk-..."
         />
       </div>
@@ -279,17 +363,17 @@ function AISettingsTab() {
         <Label>Model</Label>
         <div className="flex gap-2">
           <div className="flex-1">
-            <Select value={model} onValueChange={(v) => setModel(v as string)}>
+            <Select value={model} onValueChange={(value) => selectModel(value as string)} disabled={verifying}>
               <SelectTrigger>
                 <SelectValue placeholder="Select a model or enter one manually" />
               </SelectTrigger>
               <SelectContent>
-                {availableModels.length === 0 ? (
+                {displayedModels.length === 0 ? (
                   <SelectItem value="__placeholder__" disabled>
                     No models available
                   </SelectItem>
                 ) : (
-                  availableModels.map(m => (
+                  displayedModels.map(m => (
                     <SelectItem key={m} value={m}>{m}</SelectItem>
                   ))
                 )}
@@ -308,7 +392,7 @@ function AISettingsTab() {
             </Button>
           )}
         </div>
-        {protocol === 'openai' && availableModels.length === 0 && (
+        {protocol === 'openai' && displayedModels.length === 0 && (
           <p className="text-xs text-muted-foreground">
             Click refresh to fetch models, or enter a model name manually.
           </p>
@@ -320,20 +404,60 @@ function AISettingsTab() {
         )}
         <Input
           value={model === '__placeholder__' ? '' : model}
-          onChange={(e) => setModel(e.target.value)}
+          onChange={(e) => selectModel(e.target.value)}
+          disabled={verifying}
           placeholder="Or enter a model name manually"
           className="mt-2"
         />
       </div>
 
+      {temperatureLimit !== undefined && <div className="space-y-2">
+        <Label htmlFor="model-temperature">Temperature</Label>
+        <Input
+          id="model-temperature"
+          type="number"
+          min="0"
+          max={temperatureLimit}
+          step="any"
+          value={temperature}
+          placeholder="Provider default"
+          onChange={(event) => setTemperature(event.currentTarget.value)}
+        />
+        <p className="text-xs text-muted-foreground">Used with automatic reasoning. Leave blank to use the provider’s default.</p>
+      </div>}
+
+      <fieldset className="space-y-2" disabled={verifying}>
+        <legend className="text-sm font-medium">Reasoning effort</legend>
+        <div className="flex items-center gap-2">
+          <select className="rounded-lg border border-input bg-transparent px-2 py-1 text-sm"
+            aria-label="Reasoning level to verify" value={effortToVerify}
+            onChange={(event) => setEffortToVerify(event.currentTarget.value as ReasoningEffort)}>
+            {verificationLevels.map((level) => <option key={level} value={level}>{reasoningEffortLabels[level]}</option>)}
+          </select>
+          <Button variant="outline" onClick={handleVerify} disabled={!canVerify || loading || testing}>
+            {verifying ? 'Verifying…' : 'Verify level'}
+          </Button>
+        </div>
+        {!canVerify && <p className="text-xs text-muted-foreground">Save the model connection to verify a level.</p>}
+        {verification && <p role={verification.ok ? 'status' : 'alert'} className="text-sm">{verification.message}</p>}
+        {verifiedEfforts.map((effort) => (
+          <label key={effort} className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={enabledEfforts.includes(effort)}
+              onChange={(event) => setEnabledEfforts((levels) => event.target.checked
+                ? [...levels, effort] : levels.filter((level) => level !== effort))} />
+            Enable {reasoningEffortLabels[effort]}
+          </label>
+        ))}
+      </fieldset>
+
       <div className="flex gap-2">
-        <Button onClick={handleSave} disabled={loading}>
+        <Button onClick={handleSave} disabled={loading || verifying}>
           {loading ? 'Saving...' : saved ? 'Saved ✓' : 'Save'}
         </Button>
         <Button
           variant="outline"
           onClick={handleTest}
-          disabled={testing || !apiUrl || !model || (!apiKey && !apiKeyConfigured)}
+          disabled={testing || verifying || !apiUrl || !model || (!apiKey && !apiKeyConfigured)}
         >
           {testing ? (
             <>

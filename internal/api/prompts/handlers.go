@@ -213,12 +213,14 @@ func updateStyleHandler(deps Deps) http.HandlerFunc {
 			Key:            optionalPointer(input.Key),
 			Label:          optionalPointer(input.Label),
 			SystemPrompt:   optionalPointer(input.SystemPrompt),
-			Temperature:    pointerTo(jsnum.FormatNumber(input.Temperature)),
 			DetailLevel:    optionalPointer(input.DetailLevel),
 			ResultOriented: optionalPointer(input.ResultOriented),
 			IsDefault:      optionalIntPointer(input.IsDefault),
 			UpdatedAt:      time.Now().Unix(),
 			ID:             existing.ID,
+		}
+		if input.HasTemperature {
+			params.Temperature = pointerTo(jsnum.FormatNumber(input.Temperature))
 		}
 		row, err := deps.Queries.UpdateAIStyleForPromptRoutes(r.Context(), params)
 		if errors.Is(err, sql.ErrNoRows) {

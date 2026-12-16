@@ -29,14 +29,13 @@ type optionalBool struct {
 
 // aiStyleInput 是 aiStyleSchema.parse（full）或 .partial().parse 的结果。
 //
-// Temperature 恒有值：schema 上的 `.default(0.3)` 在 partial() 模式下仍然生效
-// （zod 4 实测 `partial().parse({})` → `{temperature: 0.3}`），所以 PUT 不带
-// temperature 时会把它写成 "0.3"，这是 TS 侧的真实行为。
+// An explicit temperature is accepted for legacy callers. Omitted updates keep the historical value.
 type aiStyleInput struct {
 	Key            optionalString
 	Label          optionalString
 	SystemPrompt   optionalString
 	Temperature    float64
+	HasTemperature bool
 	DetailLevel    optionalString
 	ResultOriented optionalString
 	IsDefault      optionalBool
@@ -90,6 +89,7 @@ func parseAIStylePartialBody(body any) (aiStyleInput, bool) {
 			return aiStyleInput{}, false
 		}
 		input.Temperature = number
+		input.HasTemperature = true
 	}
 	if raw, present := object["detailLevel"]; present {
 		str, ok := raw.(string)

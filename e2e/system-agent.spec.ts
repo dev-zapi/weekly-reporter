@@ -103,3 +103,103 @@ test('opens the system Agent, pages through real timeline reads, and continues a
     await request.delete('/api/e2e/fixtures', { data: { eventIds } })
   }
 })
+
+test('stops from another window and manages the recovered session', async ({ page, context, request }) => {
+  const config = await request.put('/api/settings/ai', {
+    data: { protocol: 'openai-compatible', apiUrl: SCRIPTED_AI_URL, apiKey: 'e2e-scripted', model: 'e2e-scripted' },
+  })
+  expect(config.ok()).toBeTruthy()
+
+  await page.goto('/agent')
+  await page.getByRole('button', { name: 'New session' }).click()
+  await page.getByRole('textbox', { name: 'Message' }).fill(scriptedInstruction('Read the timeline and wait.', {
+    steps: [
+      { kind: 'stream', toolCalls: [{ name: 'events', arguments: { operation: 'list', params: { relativeRange: 'today' } } }] },
+      { kind: 'stream', text: 'This progress was already received.', requiredToolOutput: ['events.list'], waitForCancel: true },
+    ],
+  }))
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(page.getByText('This progress was already received.')).toBeVisible()
+  await expect(page.getByText('events.list', { exact: true })).toBeVisible()
+
+  const secondWindow = await context.newPage()
+  await secondWindow.goto(page.url())
+  await secondWindow.getByRole('button', { name: 'Stop', exact: true }).click()
+  await expect(secondWindow.getByText('Turn stopped.')).toBeVisible()
+  await page.reload()
+  await expect(page.getByText('This progress was already received.')).toBeVisible()
+  await expect(page.getByText('events.list', { exact: true })).toBeVisible()
+
+  await page.getByRole('button', { name: 'Rename session' }).click()
+  const rename = page.getByRole('dialog', { name: 'Rename session' })
+  await rename.getByRole('textbox', { name: 'Session name' }).fill('Recovered timeline')
+  await rename.getByRole('button', { name: 'Save name' }).click()
+  await expect(page.getByRole('heading', { name: 'Recovered timeline' })).toBeVisible()
+
+  const sessions = page.getByRole('navigation', { name: 'Agent sessions' })
+  await page.getByRole('button', { name: 'Archive session' }).click()
+  await expect(page.getByRole('button', { name: 'Restore session' })).toBeVisible()
+  await expect(sessions.getByRole('link', { name: 'Recovered timeline' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Archived', exact: true }).click()
+  await expect(sessions.getByRole('link', { name: 'Recovered timeline' })).toBeVisible()
+  await expect(page.getByRole('textbox', { name: 'Message' })).toHaveCount(0)
+
+  await page.getByRole('button', { name: 'Restore session' }).click()
+  await expect(page.getByRole('textbox', { name: 'Message' })).toBeEnabled()
+  await page.getByRole('button', { name: 'Active', exact: true }).click()
+  await expect(sessions.getByRole('link', { name: 'Recovered timeline' })).toBeVisible()
+
+  await page.getByRole('button', { name: 'Delete session' }).click()
+  await page.getByRole('alertdialog', { name: 'Delete session' }).getByRole('button', { name: 'Delete session' }).click()
+  await expect(page).toHaveURL(/\/agent$/)
+  await expect(sessions.getByRole('link', { name: 'Recovered timeline' })).toHaveCount(0)
+})
+
+test('uses verified model settings and records automatic reasoning after a model switch', async ({ page, request }) => {
+  const provider = { protocol: 'openai-compatible', apiUrl: SCRIPTED_AI_URL, apiKey: 'e2e-scripted' }
+  const configured = await request.put('/api/settings/ai', {
+    data: { ...provider, model: 'e2e-verified-effort' },
+  })
+  expect(configured.ok()).toBeTruthy()
+
+  await page.goto('/agent')
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await page.getByRole('tab', { name: 'AI', exact: true }).click()
+  await page.getByRole('spinbutton', { name: 'Temperature' }).fill('0')
+  await page.getByRole('button', { name: 'Verify level' }).click()
+  await page.getByRole('checkbox', { name: 'Enable Medium' }).check()
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Saved ✓' })).toBeVisible()
+  await page.getByRole('button', { name: 'Done', exact: true }).click()
+
+  await page.getByRole('button', { name: 'New session' }).click()
+  const reasoning = page.getByRole('combobox', { name: 'Reasoning effort' })
+  await expect(reasoning.locator('option')).toHaveText(['Automatic', 'Medium'])
+  await reasoning.selectOption('medium')
+  await page.getByRole('textbox', { name: 'Message' }).fill(scriptedInstruction('Start with medium reasoning.', {
+    steps: [
+      { kind: 'stream', text: 'Medium turn.', parameters: { reasoning_effort: 'medium', temperature: null } },
+      { kind: 'stream', text: 'Automatic turn.', parameters: { reasoning_effort: null, temperature: 0 } },
+    ],
+  }))
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(page.getByText('Medium turn.')).toBeVisible()
+  await expect(page.getByText('Reasoning Medium', { exact: true })).toBeVisible()
+
+  const switched = await request.put('/api/settings/ai', {
+    data: { ...provider, model: 'e2e-unverified-effort', temperature: 0 },
+  })
+  expect(switched.ok()).toBeTruthy()
+
+  await page.getByRole('textbox', { name: 'Message' }).fill('Continue after the model changed.')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(page.getByText('Automatic turn.')).toBeVisible()
+  await expect(page.getByText('Medium reasoning is unavailable for the current model. This turn used Automatic.')).toBeVisible()
+  await expect(page.getByText('Temperature 0', { exact: true })).toBeVisible()
+  await expect(reasoning).toHaveCount(0)
+
+  await page.reload()
+  await expect(page.getByText('Reasoning Medium', { exact: true })).toBeVisible()
+  await expect(page.getByText('Reasoning Automatic', { exact: true })).toBeVisible()
+  await expect(page.getByText('Temperature 0', { exact: true })).toBeVisible()
+})

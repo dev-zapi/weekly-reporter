@@ -90,7 +90,7 @@ func expandSectionHandler(deps Deps) http.HandlerFunc {
 		}
 
 		expandedItems, err := deps.expandSection(
-			r.Context(), sectionTitle, existingItems, events, style.SystemPrompt, style.Temperature,
+			r.Context(), sectionTitle, existingItems, events, style.SystemPrompt,
 		)
 		if err != nil {
 			fail(w, expandSectionError, err)
@@ -137,7 +137,7 @@ func polishEventHandler(deps Deps) http.HandlerFunc {
 			return
 		}
 
-		polishedContent, err := deps.polishEvent(r.Context(), eventContent, style.SystemPrompt, style.Temperature)
+		polishedContent, err := deps.polishEvent(r.Context(), eventContent, style.SystemPrompt)
 		if err != nil {
 			fail(w, polishEventError, err)
 			return
@@ -177,7 +177,7 @@ func unifyStyleHandler(deps Deps) http.HandlerFunc {
 		}
 
 		unifiedContent, changesCount, err := deps.unifyStyle(
-			r.Context(), reportContent, style.SystemPrompt, style.Temperature,
+			r.Context(), reportContent, style.SystemPrompt,
 		)
 		if err != nil {
 			fail(w, unifyStyleError, err)

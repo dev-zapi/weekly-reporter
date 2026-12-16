@@ -26,7 +26,6 @@ export function AIStyleRecordDetails({ style }: { style: AIStyleRow }) {
       <div><dt>Name</dt><dd>{style.label}</dd></div>
       <div><dt>Style key</dt><dd>{style.key}</dd></div>
       <div><dt>Default</dt><dd>{style.isDefault ? 'Default style' : 'No'}</dd></div>
-      <div><dt>Temperature</dt><dd>{style.temperature}</dd></div>
       <div><dt>Detail level</dt><dd>{aiStyleParameterLabel(style.detailLevel, 'detail')}</dd></div>
       <div><dt>Result orientation</dt><dd>{aiStyleParameterLabel(style.resultOriented, 'result')}</dd></div>
       <div><dt>Created</dt><dd>{formatTime(style.createdAt as unknown as Date | string)}</dd></div>

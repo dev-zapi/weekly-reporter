@@ -75,7 +75,7 @@ func (c *Client) generateAnthropic(ctx context.Context, req ObjectRequest) (stri
 			}},
 		}},
 	}
-	if !capabilities.rejectsSamplingParameters {
+	if !req.OmitTemperature && !capabilities.rejectsSamplingParameters {
 		setTemperature(body, clampTemperature(req.Temperature, 0, 1))
 	}
 

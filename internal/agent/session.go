@@ -14,6 +14,7 @@ import (
 	"github.com/dev-zapi/weekly-reporter/internal/aiclient"
 	"github.com/dev-zapi/weekly-reporter/internal/db"
 	"github.com/dev-zapi/weekly-reporter/internal/engine"
+	"github.com/dev-zapi/weekly-reporter/internal/modelconfig"
 )
 
 const instructions = `You are the Weekly Reporter system Agent. Help the user understand their work from the application's recorded timeline.
@@ -30,6 +31,9 @@ var (
 	ErrSubmissionConflict = errors.New("This submission ID was already used for a different turn request.")
 	ErrModelMissing       = errors.New("Configure an AI model in Settings before sending a message.")
 	ErrInvalidInput       = errors.New("A message, submission ID, current session version and browser timezone are required.")
+	ErrInvalidSessionEdit = errors.New("Provide the current session version and a title or archive status. Titles must contain 1–120 characters.")
+	ErrArchivedSession    = errors.New("Restore this archived session before sending a message.")
+	errStopped            = errors.New("the user stopped the Agent turn")
 )
 
 type Service struct {
@@ -38,20 +42,27 @@ type Service struct {
 	now      func() time.Time
 
 	mu      sync.Mutex
-	running map[int64]context.CancelFunc
+	running map[int64]context.CancelCauseFunc
 }
 
 func New(queries *db.Queries, provider engine.ProviderFactory) *Service {
 	if provider == nil {
 		provider = aiclient.NewStepProvider
 	}
-	return &Service{queries: queries, provider: provider, now: time.Now, running: map[int64]context.CancelFunc{}}
+	return &Service{queries: queries, provider: provider, now: time.Now, running: map[int64]context.CancelCauseFunc{}}
 }
 
 type Session struct {
-	ID      int64  `json:"id"`
-	Title   string `json:"title"`
-	Version int64  `json:"version"`
+	ID       int64  `json:"id"`
+	Title    string `json:"title"`
+	Version  int64  `json:"version"`
+	Archived bool   `json:"archived"`
+}
+
+type SessionEdit struct {
+	Title                  *string `json:"title"`
+	Archived               *bool   `json:"archived"`
+	ExpectedSessionVersion *int64  `json:"expectedSessionVersion"`
 }
 
 type SessionPage struct {
@@ -66,16 +77,17 @@ type History struct {
 }
 
 type Turn struct {
-	ID                 int64   `json:"id"`
-	Sequence           int64   `json:"sequence"`
-	ClientSubmissionID string  `json:"clientSubmissionId"`
-	Message            string  `json:"message"`
-	TimeZone           string  `json:"timeZone"`
-	Status             string  `json:"status"`
-	Protocol           string  `json:"protocol"`
-	Model              string  `json:"model"`
-	Error              *string `json:"error,omitempty"`
-	Steps              []Step  `json:"steps"`
+	ID                 int64            `json:"id"`
+	Sequence           int64            `json:"sequence"`
+	ClientSubmissionID string           `json:"clientSubmissionId"`
+	Message            string           `json:"message"`
+	TimeZone           string           `json:"timeZone"`
+	Status             string           `json:"status"`
+	Protocol           string           `json:"protocol"`
+	Model              string           `json:"model"`
+	ModelParameters    *ModelParameters `json:"modelParameters,omitempty"`
+	Error              *string          `json:"error,omitempty"`
+	Steps              []Step           `json:"steps"`
 }
 
 type Step struct {
@@ -96,6 +108,7 @@ type Submission struct {
 	ClientSubmissionID     string `json:"clientSubmissionId"`
 	ExpectedSessionVersion *int64 `json:"expectedSessionVersion"`
 	TimeZone               string `json:"timeZone"`
+	ReasoningEffort        string `json:"reasoningEffort,omitempty"`
 }
 
 type PreparedTurn struct {
@@ -107,7 +120,7 @@ type PreparedTurn struct {
 	requestTime time.Time
 	sessionID   int64
 	ctx         context.Context
-	cancel      context.CancelFunc
+	cancel      context.CancelCauseFunc
 }
 
 func (s *Service) CreateSession(ctx context.Context) (Session, error) {
@@ -117,8 +130,10 @@ func (s *Service) CreateSession(ctx context.Context) (Session, error) {
 	return sessionFromRow(row), err
 }
 
-func (s *Service) Sessions(ctx context.Context, before int64) (SessionPage, error) {
-	rows, err := s.queries.ListAgentSessions(ctx, db.ListAgentSessionsParams{BeforeID: before, PageSize: sessionPageSize + 1})
+func (s *Service) Sessions(ctx context.Context, before int64, archived bool) (SessionPage, error) {
+	rows, err := s.queries.ListAgentSessions(ctx, db.ListAgentSessionsParams{
+		Archived: archived, BeforeID: before, PageSize: sessionPageSize + 1,
+	})
 	if err != nil {
 		return SessionPage{}, err
 	}
@@ -131,6 +146,71 @@ func (s *Service) Sessions(ctx context.Context, before int64) (SessionPage, erro
 		page.Sessions = append(page.Sessions, sessionFromRow(row))
 	}
 	return page, nil
+}
+
+func (s *Service) UpdateSession(ctx context.Context, sessionID int64, edit SessionEdit) (Session, error) {
+	if edit.ExpectedSessionVersion == nil || *edit.ExpectedSessionVersion < 0 || edit.Title == nil && edit.Archived == nil {
+		return Session{}, ErrInvalidSessionEdit
+	}
+	if edit.Title != nil {
+		title := strings.TrimSpace(*edit.Title)
+		if _, tooLong := excerpt(title, 120); title == "" || tooLong || strings.ContainsAny(title, "\r\n") {
+			return Session{}, ErrInvalidSessionEdit
+		}
+		edit.Title = &title
+	}
+
+	var session db.AgentSession
+	err := s.queries.InImmediateTx(ctx, func(tx *db.Queries) error {
+		var err error
+		session, err = tx.GetAgentSession(ctx, sessionID)
+		if err != nil {
+			return err
+		}
+		if session.Version != *edit.ExpectedSessionVersion {
+			return ErrConflict
+		}
+		title, archived := session.Title, session.Archived
+		if edit.Title != nil {
+			title = *edit.Title
+		}
+		if edit.Archived != nil {
+			archived = *edit.Archived
+		}
+		if title == session.Title && archived == session.Archived {
+			return nil
+		}
+		if archived && !session.Archived {
+			if err := requireFinishedSession(ctx, tx, sessionID); err != nil {
+				return err
+			}
+		}
+		session, err = tx.UpdateAgentSession(ctx, db.UpdateAgentSessionParams{
+			ID: sessionID, Title: title, Archived: archived, UpdatedAt: s.now().UnixMilli(),
+		})
+		return err
+	})
+	return sessionFromRow(session), err
+}
+
+func (s *Service) DeleteSession(ctx context.Context, sessionID int64) error {
+	return s.queries.InImmediateTx(ctx, func(tx *db.Queries) error {
+		if _, err := tx.GetAgentSession(ctx, sessionID); err != nil {
+			return err
+		}
+		if err := requireFinishedSession(ctx, tx, sessionID); err != nil {
+			return err
+		}
+		return tx.DeleteAgentSession(ctx, sessionID)
+	})
+}
+
+func requireFinishedSession(ctx context.Context, tx *db.Queries, sessionID int64) error {
+	active, err := tx.HasActiveAgentTurn(ctx, sessionID)
+	if err == nil && active != 0 {
+		return ErrConflict
+	}
+	return err
 }
 
 func (s *Service) History(ctx context.Context, sessionID, before int64) (History, error) {
@@ -182,6 +262,12 @@ func (s *Service) PrepareTurn(ctx context.Context, sessionID int64, submission S
 		submission.TimeZone == "" || submission.TimeZone == "Local" {
 		return PreparedTurn{}, ErrInvalidInput
 	}
+	if submission.ReasoningEffort == "auto" {
+		submission.ReasoningEffort = ""
+	}
+	if submission.ReasoningEffort != "" && !modelconfig.AllowsEffort(aiclient.ProtocolOpenAI, submission.ReasoningEffort) {
+		return PreparedTurn{}, ErrInvalidInput
+	}
 	location, err := time.LoadLocation(submission.TimeZone)
 	if err != nil {
 		return PreparedTurn{}, ErrInvalidInput
@@ -197,13 +283,21 @@ func (s *Service) PrepareTurn(ctx context.Context, sessionID int64, submission S
 			SessionID: sessionID, ClientSubmissionID: submission.ClientSubmissionID,
 		})
 		if err == nil {
-			if existing.Message != submission.Message || existing.TimeZone != submission.TimeZone ||
-				existing.Sequence-1 != *submission.ExpectedSessionVersion {
+			turn, err := turnFromRow(existing)
+			if err != nil {
+				return err
+			}
+			var requestedEffort string
+			if turn.ModelParameters != nil {
+				requestedEffort = turn.ModelParameters.RequestedReasoningEffort
+			}
+			if requestedEffort != submission.ReasoningEffort || existing.Message != submission.Message || existing.TimeZone != submission.TimeZone ||
+				existing.ExpectedSessionVersion != *submission.ExpectedSessionVersion {
 				return ErrSubmissionConflict
 			}
 			prepared.Replay = true
-			prepared.Turn, err = turnFromRow(existing)
-			return err
+			prepared.Turn = turn
+			return nil
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
@@ -215,33 +309,37 @@ func (s *Service) PrepareTurn(ctx context.Context, sessionID int64, submission S
 		if session.Version != *submission.ExpectedSessionVersion {
 			return ErrConflict
 		}
-		active, err := tx.HasActiveAgentTurn(ctx, sessionID)
-		if err != nil {
+		if session.Archived {
+			return ErrArchivedSession
+		}
+		if err := requireFinishedSession(ctx, tx, sessionID); err != nil {
 			return err
 		}
-		if active != 0 {
-			return ErrConflict
-		}
-		cfg, err := tx.GetAIConfigForAI(ctx)
+		cfg, err := modelconfig.Current(ctx, tx)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrModelMissing
 		}
 		if err != nil {
 			return err
 		}
-		prepared.model = aiclient.Config{Protocol: cfg.Protocol, BaseURL: cfg.ApiUrl, APIKey: cfg.ApiKey, Model: cfg.Model}
+		prepared.model = cfg.Client
+		parameters, err := json.Marshal(turnModelParameters(cfg, submission.ReasoningEffort))
+		if err != nil {
+			return err
+		}
 		prepared.system = session.Instructions
 		title, shortened := excerpt(strings.SplitN(submission.Message, "\n", 2)[0], 75)
 		if shortened {
 			title += "…"
 		}
-		session, err = tx.AdvanceAgentSession(ctx, db.AdvanceAgentSessionParams{ID: sessionID, UpdatedAt: now.UnixMilli(), Title: title})
+		_, err = tx.AdvanceAgentSession(ctx, db.AdvanceAgentSessionParams{ID: sessionID, UpdatedAt: now.UnixMilli(), Title: title})
 		if err != nil {
 			return err
 		}
 		row, err := tx.CreateAgentTurn(ctx, db.CreateAgentTurnParams{
-			SessionID: sessionID, Sequence: session.Version, ClientSubmissionID: submission.ClientSubmissionID,
-			Message: submission.Message, TimeZone: submission.TimeZone, Protocol: cfg.Protocol, Model: cfg.Model, CreatedAt: now.UnixMilli(),
+			SessionID: sessionID, ExpectedSessionVersion: *submission.ExpectedSessionVersion, ClientSubmissionID: submission.ClientSubmissionID,
+			Message: submission.Message, TimeZone: submission.TimeZone, Protocol: cfg.Client.Protocol, Model: cfg.Client.Model, CreatedAt: now.UnixMilli(),
+			ModelParametersJson: ptr(string(parameters)),
 		})
 		if err != nil {
 			return err
@@ -250,7 +348,7 @@ func (s *Service) PrepareTurn(ctx context.Context, sessionID int64, submission S
 		return err
 	})
 	if err == nil && !prepared.Replay {
-		prepared.ctx, prepared.cancel = context.WithCancel(ctx)
+		prepared.ctx, prepared.cancel = context.WithCancelCause(ctx)
 		s.running[prepared.Turn.ID] = prepared.cancel
 	}
 	return prepared, err
@@ -265,19 +363,24 @@ func (s *Service) Stop(ctx context.Context, sessionID, turnID int64) (Turn, erro
 	cancel := s.running[turnID]
 	s.mu.Unlock()
 	if cancel != nil {
-		cancel()
+		cancel(errStopped)
 	}
 	return turn, nil
 }
 
 func sessionFromRow(row db.AgentSession) Session {
-	return Session{ID: row.ID, Title: row.Title, Version: row.Version}
+	return Session{ID: row.ID, Title: row.Title, Version: row.Version, Archived: row.Archived}
 }
 
 func turnFromRow(row db.AgentTurn) (Turn, error) {
 	turn := Turn{
 		ID: row.ID, Sequence: row.Sequence, ClientSubmissionID: row.ClientSubmissionID,
 		Message: row.Message, TimeZone: row.TimeZone, Status: row.Status, Protocol: row.Protocol, Model: row.Model, Error: row.ErrorMessage,
+	}
+	if row.ModelParametersJson != nil {
+		if err := json.Unmarshal([]byte(*row.ModelParametersJson), &turn.ModelParameters); err != nil {
+			return Turn{}, err
+		}
 	}
 	err := json.Unmarshal([]byte(row.StepsJson), &turn.Steps)
 	return turn, err

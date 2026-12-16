@@ -1,8 +1,10 @@
 import { apiFetch, traceSuffix } from '@/lib/api-client'
+import type { ReasoningEffort } from '@/lib/model-parameters'
 import type { GenerationStreamEvent } from '@/lib/generation/stream'
 
-export type Session = { id: number; title: string; version: number }
+export type Session = { id: number; title: string; version: number; archived: boolean }
 export type SessionPage = { sessions: Session[]; before?: number }
+export type SessionEdit = { title?: string; archived?: boolean }
 type Cursor = { id: number; eventTime: number }
 
 export type ReadReceipt = {
@@ -24,6 +26,14 @@ export type ReadReceipt = {
   hasMore: boolean
 }
 
+export type TurnModelParameters = {
+  providerHost?: string
+  temperature?: number
+  requestedReasoningEffort?: ReasoningEffort
+  reasoningEffort?: ReasoningEffort
+  effortFallback?: true
+}
+
 export type Turn = {
   id: number
   sequence: number
@@ -32,6 +42,8 @@ export type Turn = {
   timeZone: string
   status: 'running' | 'completed' | 'aborted' | 'failed'
   model: string
+  protocol: string
+  modelParameters?: TurnModelParameters
   error?: string
   steps: { text?: string; tools?: { receipt?: ReadReceipt; error?: string }[] }[]
 }
@@ -42,10 +54,12 @@ export type Submission = {
   timeZone: string
   expectedSessionVersion: number
   clientSubmissionId: string
+  reasoningEffort?: ReasoningEffort
 }
 
 export type StreamEvent =
-  | Exclude<GenerationStreamEvent, { type: 'tool-result' }>
+  | Exclude<GenerationStreamEvent, { type: 'tool-result' | 'start' }>
+  | (Extract<GenerationStreamEvent, { type: 'start' }> & { modelParameters?: TurnModelParameters })
   | (Extract<GenerationStreamEvent, { type: 'tool-result' }> & { receipt?: ReadReceipt })
 
 export async function sessionResponse(path = '', init?: RequestInit): Promise<Response> {
