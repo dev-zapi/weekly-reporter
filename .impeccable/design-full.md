@@ -143,7 +143,7 @@ This document records the shared visual world of the shipped Numbered Evidence p
 
 ## Surface Coverage
 
-The primary surfaces remain Timeline, Plans, Reports, and the report workspace. Four secondary surface families have completed the Numbered Evidence migration and now express the same world rather than merely inheriting the shell. All of them are fixed-light (`color-scheme: light`), inherit the Geist stack, and honor the shared selection, focus, status, and reduced-motion rules.
+The primary surfaces remain Timeline, Plans, Reports, and the report workspace. Four secondary surface families have completed the Numbered Evidence migration and now express the same world rather than merely inheriting the shell. Workbench surfaces support Light, Dark, and System preferences. They inherit the Geist stack and share selection, focus, and status colors.
 
 ### Library and Configuration — Templates and Prompts
 Routes: `/templates`, `/templates/new`, `/templates/[id]`, `/prompts`, `/prompts/styles/new`, `/prompts/styles/[id]`.
@@ -166,7 +166,7 @@ Routes: `/security`, `/login`.
 - **Security workspace:** Frame ground behind white record panels, title-first heading, and two tabs — Personal access tokens and Audit log — with tabular counts.
 - **PAT records:** Numbered white records led by a cobalt `#id`, with token name, a worded status badge (Active/Expired/Revoked), and prefix, created, last-used, and expiry metadata in tabular numerals. Copy and Revoke are text actions; revocation uses an AlertDialog with a dimmed backdrop and a navy-titled white popup whose animation collapses under reduced motion.
 - **Audit records:** Dense white rows carrying agent, working directory, User-Agent, and timestamp, with pagination and filter controls that keep their query parameters.
-- **Login:** A standalone fixed-light gate outside the application shell: frame ground, one centered white panel capped at 440px with a 2px navy top rule, title-first body in Geist, cobalt input caret, visible focus, and an explicit inline error alert. No shell navigation is rendered on this route.
+- **Login:** A standalone gate outside the application shell: frame ground, one centered record panel capped at 440px with a 2px navy top rule, title-first body in Geist, cobalt input caret, visible focus, and an explicit inline error alert. No shell navigation is rendered on this route.
 
 ### Report Creation Entry
 Routes: `/new`; `/edit/[id]` remains the thin editable wrapper around the already-migrated report workspace.
@@ -177,7 +177,7 @@ Routes: `/new`; `/edit/[id]` remains the thin editable wrapper around the alread
 
 ## Colors
 
-The palette is cool and operational: dark navy for shell and review gates, cobalt for evidence paths, quiet blue-gray neutrals for records, and paired foreground/background status colors.
+The palette uses dark navy for the shell and review gates, cobalt for evidence paths, cool blue-gray neutrals for records, and paired foreground and background status colors. In dark mode, the frame ground is the deepest layer, the paper canvas sits above it, and record panels and controls use a lighter navy. Links, focus outlines, and status labels carry lighter foreground colors on those surfaces. Shared palette variables in `src/styles/globals.css` also drive menus, dialogs, and native form controls.
 
 ### Primary
 - **Workbench Navy** (`navy`): Side shell, capture band, active audience tab, and review gate; it establishes product context without decorating the document.

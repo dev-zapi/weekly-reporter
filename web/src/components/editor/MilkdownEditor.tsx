@@ -7,6 +7,7 @@ import { getMarkdown } from '@milkdown/kit/utils'
 import { Milkdown, MilkdownProvider, useEditor } from '@milkdown/react'
 import { nord } from '@milkdown/theme-nord'
 import '@milkdown/theme-nord/style.css'
+import styles from './MilkdownEditor.module.css'
 
 export interface MilkdownEditorHandle {
   readMarkdown: () => string | undefined
@@ -55,7 +56,7 @@ export function MilkdownEditor({ editorRef, value, onChange, placeholder, readOn
   return (
     <MilkdownProvider>
       <div
-        className={`min-h-[400px] border rounded-md p-4 ${!readOnly ? 'focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2' : ''}`}
+        className={`${styles.editor} min-h-[400px] border rounded-md p-4 ${!readOnly ? 'focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2' : ''}`}
         style={{ fontFamily: 'var(--font-editor)' }}
       >
         <MilkdownEditorInner editorRef={editorRef} value={value} onChange={onChange} placeholder={placeholder} readOnly={readOnly} />

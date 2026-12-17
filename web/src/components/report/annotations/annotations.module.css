@@ -13,9 +13,9 @@
 .actions {
   padding-bottom: 12px;
   margin-bottom: 16px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--wr-line);
   font-size: 12px;
-  color: var(--secondary);
+  color: var(--wr-secondary);
 }
 
 .actions p,
@@ -27,7 +27,7 @@
 .primaryButton,
 .secondaryButton,
 .annotationNumber:is(button) {
-  border: 1px solid var(--line);
+  border: 1px solid var(--wr-line);
   border-radius: 4px;
   padding: 5px 9px;
   cursor: pointer;
@@ -37,8 +37,8 @@
 }
 
 .primaryButton {
-  background: var(--cobalt-dark);
-  border-color: var(--cobalt-dark);
+  background: var(--wr-cobalt-dark);
+  border-color: var(--wr-cobalt-dark);
   color: white;
 }
 
@@ -50,8 +50,8 @@
 
 .secondaryButton,
 .annotationNumber:is(button) {
-  background: white;
-  color: var(--cobalt-dark);
+  background: var(--wr-surface);
+  color: var(--wr-cobalt-ink);
 }
 
 .composer {
@@ -59,8 +59,8 @@
   gap: 10px;
   margin: 0 0 16px;
   padding: 12px;
-  background: #f7fafc;
-  border: 1px solid var(--line);
+  background: var(--wr-paper);
+  border: 1px solid var(--wr-line);
   border-radius: 4px;
   font-size: 13px;
 }
@@ -68,7 +68,7 @@
 .composer blockquote {
   margin: 0;
   padding-left: 8px;
-  border-left: 2px solid var(--cobalt-dark);
+  border-left: 2px solid var(--wr-cobalt-ink);
   max-height: 5em;
   overflow: auto;
 }
@@ -82,10 +82,10 @@
 .composer textarea {
   width: 100%;
   padding: 6px 8px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--wr-line);
   border-radius: 4px;
-  background: white;
-  color: var(--ink);
+  background: var(--wr-surface);
+  color: var(--wr-ink);
   resize: vertical;
 }
 
@@ -109,22 +109,22 @@
 }
 
 .document [data-report-block]:focus-visible {
-  outline: 2px solid var(--cobalt-dark);
+  outline: 2px solid var(--wr-cobalt-ink);
   outline-offset: 3px;
 }
 
 .document [data-annotation-highlight="saved"],
 .document pre:has(> [data-annotation-highlight="saved"]) {
-  background: #fff5d7;
+  background: var(--wr-amber-bg);
 }
 
 .document [data-annotation-highlight="focused"],
 .document pre:has(> [data-annotation-highlight="focused"]) {
-  background: #ffe4a0;
+  background: color-mix(in srgb, var(--wr-amber-bg), var(--wr-amber) 15%);
 }
 
 .document [data-annotation-candidate="selected"] {
-  outline: 2px dashed var(--cobalt-dark);
+  outline: 2px dashed var(--wr-cobalt-ink);
   outline-offset: 3px;
 }
 
@@ -145,13 +145,13 @@
 .ledger {
   min-width: 0;
   padding-left: 12px;
-  border-left: 1px solid var(--line);
-  color: var(--secondary);
+  border-left: 1px solid var(--wr-line);
+  color: var(--wr-secondary);
   font-size: 12px;
 }
 
 .ledger h3 {
-  color: var(--ink);
+  color: var(--wr-ink);
   font-size: 13px;
   font-weight: 650;
   margin: 0 0 8px;
@@ -170,10 +170,10 @@
   margin-bottom: 8px;
   display: flow-root;
   padding: 8px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--wr-line);
   border-radius: 4px;
-  background: #fafbfd;
-  color: var(--ink);
+  background: var(--wr-paper);
+  color: var(--wr-ink);
   overflow-wrap: anywhere;
 }
 
@@ -183,7 +183,7 @@
 }
 
 .annotationNumber {
-  color: var(--secondary);
+  color: var(--wr-secondary);
   font-family: var(--font-geist-mono), ui-monospace, monospace;
 }
 
@@ -192,14 +192,14 @@
 }
 
 .annotationNumber[aria-pressed="true"] {
-  border-color: var(--cobalt-dark);
-  background: #e9f0fd;
+  border-color: var(--wr-cobalt-ink);
+  background: var(--wr-cobalt-wash);
 }
 
 .quote,
 .unplaced {
   display: block;
-  color: var(--secondary);
+  color: var(--wr-secondary);
   margin-top: 4px;
 }
 
@@ -211,7 +211,7 @@
 
 .error {
   margin: 0 0 12px;
-  color: #a11b23;
+  color: var(--wr-red);
   font-size: 13px;
 }
 
@@ -223,7 +223,7 @@
   .ledger {
     padding: 12px 0 0;
     border-left: 0;
-    border-top: 1px solid var(--line);
+    border-top: 1px solid var(--wr-line);
   }
 
   .card {
@@ -244,13 +244,13 @@
 }
 
 .thread li {
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--wr-line);
   padding: 6px 0;
 }
 
 .thread li:focus,
 .card:focus {
-  outline: 2px solid var(--cobalt-dark);
+  outline: 2px solid var(--wr-cobalt-ink);
   outline-offset: 2px;
 }
 
@@ -263,7 +263,7 @@
 }
 
 .attribution {
-  color: var(--secondary);
+  color: var(--wr-secondary);
   font-size: 11px;
 }
 
@@ -272,7 +272,7 @@
 }
 
 .threadButton {
-  color: var(--cobalt-dark);
+  color: var(--wr-cobalt-ink);
   cursor: pointer;
   font-weight: 600;
   padding: 2px 4px;
@@ -280,7 +280,7 @@
 }
 
 .threadButton[aria-pressed="true"] {
-  background: #e9f0fd;
+  background: var(--wr-cobalt-wash);
 }
 
 .threadButton:disabled {
@@ -296,20 +296,20 @@
 .replyForm textarea {
   width: 100%;
   padding: 4px;
-  background: white;
-  border: 1px solid var(--line);
+  background: var(--wr-surface);
+  border: 1px solid var(--wr-line);
   border-radius: 4px;
-  color: var(--ink);
+  color: var(--wr-ink);
   resize: vertical;
 }
 
 .impact {
   margin: 0 0 16px;
   padding: 10px 12px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--wr-line);
   border-radius: 4px;
-  background: #f7fafc;
-  color: var(--ink);
+  background: var(--wr-paper);
+  color: var(--wr-ink);
   font-size: 13px;
 }
 
@@ -338,13 +338,13 @@
 
 .impact q {
   min-width: 0;
-  color: var(--secondary);
+  color: var(--wr-secondary);
   overflow-wrap: anywhere;
 }
 
 .impactPending {
   padding: 0 12px;
-  color: var(--secondary);
+  color: var(--wr-secondary);
   font-size: 13px;
 }
 
@@ -366,7 +366,7 @@
   gap: 6px;
   margin-top: 8px;
   padding-top: 8px;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--wr-line);
 }
 
 .reanchor fieldset {
@@ -384,26 +384,26 @@
 .candidate {
   display: grid;
   min-width: 0;
-  border: 1px solid var(--line);
+  border: 1px solid var(--wr-line);
   border-radius: 4px;
   padding: 5px;
   text-align: left;
-  background: white;
+  background: var(--wr-surface);
   cursor: pointer;
 }
 
 .candidate small {
-  color: var(--secondary);
+  color: var(--wr-secondary);
 }
 
 .candidate[aria-pressed="true"] {
-  border-color: var(--cobalt-dark);
-  background: #e9f0fd;
+  border-color: var(--wr-cobalt-ink);
+  background: var(--wr-cobalt-wash);
 }
 
 .selectedAnchor {
   padding-left: 6px;
-  border-left: 2px solid var(--cobalt-dark);
+  border-left: 2px solid var(--wr-cobalt-ink);
 }
 
 .reanchorReply {
@@ -414,10 +414,10 @@
 .reanchorReply textarea {
   width: 100%;
   padding: 4px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--wr-line);
   border-radius: 4px;
-  background: white;
-  color: var(--ink);
+  background: var(--wr-surface);
+  color: var(--wr-ink);
   resize: vertical;
 }
 
@@ -427,9 +427,9 @@
   z-index: 2;
   flex-wrap: wrap;
   padding: 8px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--wr-line);
   border-radius: 4px;
-  background: #f7fafc;
+  background: var(--wr-paper);
 }
 
 @media (max-width: 720px) {
@@ -457,9 +457,9 @@
     max-height: min(68dvh, 640px);
     overflow-y: auto;
     padding: 12px 16px max(16px, env(safe-area-inset-bottom));
-    border: 1px solid var(--line);
+    border: 1px solid var(--wr-line);
     border-radius: 10px 10px 0 0;
-    background: #f7fafc;
+    background: var(--wr-paper);
     box-shadow: 0 -5px 24px rgb(0 0 0 / 15%);
   }
 
@@ -469,7 +469,7 @@
   }
 
   .sheetError {
-    color: #a11b23;
+    color: var(--wr-red);
   }
 
   .card {

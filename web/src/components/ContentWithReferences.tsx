@@ -51,7 +51,7 @@ export function ContentWithReferences({
       <button
         key={key++}
         type="button"
-        className="text-primary underline decoration-dotted hover:decoration-solid cursor-pointer bg-transparent border-0 p-0 font-inherit text-inherit"
+        className="text-(--wr-cobalt-ink) underline decoration-dotted hover:decoration-solid cursor-pointer bg-transparent border-0 p-0 font-inherit"
         onClick={(e) => {
           e.stopPropagation()
           if (isPlanReference) {

@@ -474,13 +474,13 @@ function AISettingsTab() {
       </div>
 
       {saveError && (
-        <div className="text-sm text-red-600">
+        <div className="text-sm text-destructive">
           ✗ Save failed: {saveError}
         </div>
       )}
 
       {testResult && (
-        <div className={`text-sm ${testResult.ok ? 'text-green-600' : 'text-red-600'}`}>
+        <div className={`text-sm ${testResult.ok ? 'text-(--wr-green)' : 'text-destructive'}`}>
           {testResult.ok ? '✓ Connected' : `✗ Connection failed: ${testResult.error}`}
         </div>
       )}

@@ -109,7 +109,7 @@ test.describe('认证开启时的 API 行为', () => {
     const password = readStartupPassword()
     await page.goto('/')
     await expect(page).toHaveURL(/\/login/)
-    // Standalone fixed-light login remains outside the workspace shell.
+    // Standalone login remains outside the workspace shell.
     await expect(page.getByRole('heading', { name: 'Weekly Reporter' })).toBeVisible()
     await expect(page.getByRole('navigation', { name: 'Primary' })).toHaveCount(0)
 
