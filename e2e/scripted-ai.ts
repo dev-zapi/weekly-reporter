@@ -16,6 +16,11 @@ export type ScriptedStep =
     reasoning?: string
     text?: string
     toolCalls?: ScriptedToolCall[]
+    requiredToolOutput?: string[]
+    requiredRequestText?: string[]
+    forbiddenRequestText?: string[]
+    parameters?: { reasoning_effort?: string | null; temperature?: number | null }
+    waitForCancel?: boolean
   }
   | {
     kind: 'truncated'
@@ -30,6 +35,7 @@ export type ScriptedStep =
 
 export interface ScriptedScenario {
   steps: ScriptedStep[]
+  writingSteps?: ScriptedStep[]
 }
 
 interface OpenAIMessage {
@@ -39,6 +45,9 @@ interface OpenAIMessage {
 }
 
 interface OpenAIRequest {
+  model?: string
+  reasoning_effort?: string
+  temperature?: number
   messages?: OpenAIMessage[]
   stream?: boolean
 }
@@ -67,7 +76,7 @@ function messageText(message: OpenAIMessage): string {
 
 function scriptedStep(input: OpenAIRequest): ScriptedStep | null {
   const messages = input.messages ?? []
-  const markerIndex = messages.findIndex((message) => message.role === 'user' && SCRIPT_MARKER.test(messageText(message)))
+  const markerIndex = messages.findLastIndex((message) => message.role === 'user' && SCRIPT_MARKER.test(messageText(message)))
   if (markerIndex < 0) return null
   const marker = messageText(messages[markerIndex]).match(SCRIPT_MARKER)
   if (!marker) return null
@@ -86,8 +95,46 @@ function scriptedStep(input: OpenAIRequest): ScriptedStep | null {
   const userTurns = relevant.filter((message) => message.role === 'user').length
   const completedToolSteps = relevant.filter((message) => message.role === 'assistant' && Array.isArray(message.tool_calls) && message.tool_calls.length > 0).length
   const stepIndex = userTurns - 1 + completedToolSteps
-  const step = scenario.steps[stepIndex]
+  const isolatedWriting = messageText(messages[markerIndex]).startsWith('Writing materials:\n')
+  const steps = isolatedWriting && scenario.writingSteps ? scenario.writingSteps : scenario.steps
+  const step = steps[stepIndex]
   if (!step) throw new Error(`Scripted AI scenario exhausted at step ${stepIndex + 1}`)
+  if (step.kind === 'stream' && (step.requiredRequestText || step.forbiddenRequestText)) {
+    const text = messages.map(messageText).join('\n')
+    for (const expected of step.requiredRequestText ?? []) {
+      if (!text.includes(expected)) throw new Error(`Scripted AI request omitted expected text: ${expected}`)
+    }
+    for (const forbidden of step.forbiddenRequestText ?? []) {
+      if (text.includes(forbidden)) throw new Error(`Scripted AI request included out-of-scope text: ${forbidden}`)
+    }
+  }
+  if (step.kind === 'stream' && step.requiredToolOutput) {
+    const results = relevant.filter((message) => message.role === 'tool').map(messageText)
+    for (const expected of step.requiredToolOutput) {
+      if (!results.some((result) => result.includes(expected))) {
+        throw new Error(`Scripted AI did not receive expected tool output at step ${stepIndex + 1}: ${expected}`)
+      }
+    }
+  }
+  if (step.kind === 'stream' && step.parameters) {
+    for (const key of ['reasoning_effort', 'temperature'] as const) {
+      if (key in step.parameters && (input[key] ?? null) !== step.parameters[key]) {
+        throw new Error(`Scripted AI did not receive expected ${key} at step ${stepIndex + 1}`)
+      }
+    }
+  }
+  if (step.kind === 'stream' && step.toolCalls?.some((call) => call.arguments.receiptId === '$writingReceiptId')) {
+    if (!isolatedWriting) throw new Error('Scripted writing receipt requires a scoped writing request')
+    const material = messageText(messages[markerIndex]).split('\n\nUser request:\n', 1)[0].slice('Writing materials:\n'.length)
+    const { receiptId } = JSON.parse(material) as { receiptId?: number }
+    if (typeof receiptId !== 'number' || !Number.isSafeInteger(receiptId) || receiptId < 1) throw new Error('Scripted writing request did not receive a receipt ID')
+    return {
+      ...step,
+      toolCalls: step.toolCalls.map((call) => call.arguments.receiptId === '$writingReceiptId'
+        ? { ...call, arguments: { ...call.arguments, receiptId } }
+        : call),
+    }
+  }
   return step
 }
 
@@ -128,9 +175,16 @@ export async function startScriptedAI(port = 0): Promise<ScriptedAI> {
     if (!input.stream && request.url?.includes('/slow-score/')) {
       await new Promise((resolve) => setTimeout(resolve, 500))
     }
+    const verification = input.model === 'e2e-verified-effort' && input.messages?.length === 1 &&
+      messageText(input.messages[0]) === 'Reply with only OK.'
+    if (verification && input.reasoning_effort !== 'medium') {
+      response.writeHead(400, { 'content-type': 'application/json' })
+      response.end(JSON.stringify({ error: { message: 'Invalid reasoning_effort', type: 'invalid_request_error' } }))
+      return
+    }
     let step: ScriptedStep
     try {
-      step = scriptedStep(input) ?? defaultStep
+      step = verification ? { kind: 'stream', text: 'OK' } : scriptedStep(input) ?? defaultStep
     } catch (error) {
       response.writeHead(400, { 'content-type': 'application/json' })
       response.end(JSON.stringify({ error: { message: error instanceof Error ? error.message : String(error), type: 'invalid_request_error' } }))
@@ -160,6 +214,7 @@ export async function startScriptedAI(port = 0): Promise<ScriptedAI> {
       response.end()
       return
     }
+    if (step.waitForCancel) return
     if (step.toolCalls?.length) {
       emit({ choices: [{
         index: 0,

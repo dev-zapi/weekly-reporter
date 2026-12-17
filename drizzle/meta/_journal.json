@@ -288,6 +288,111 @@
       "when": 1793609809825,
       "tag": "0040_nappy_vin_gonzales",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "6",
+      "when": 1797382800000,
+      "tag": "0041_final_report_revision",
+      "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "6",
+      "when": 1797382800001,
+      "tag": "0042_report_annotations",
+      "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "6",
+      "when": 1797382800002,
+      "tag": "0043_system_agent_sessions",
+      "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "6",
+      "when": 1797382800003,
+      "tag": "0044_report_annotation_threads",
+      "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "6",
+      "when": 1797382800004,
+      "tag": "0045_agent_session_lifecycle",
+      "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "6",
+      "when": 1797382800005,
+      "tag": "0046_shared_model_parameters",
+      "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "6",
+      "when": 1797382800006,
+      "tag": "0047_agent_write_receipts",
+      "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "6",
+      "when": 1797382800007,
+      "tag": "0048_agent_pending_changes",
+      "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "6",
+      "when": 1797382800008,
+      "tag": "0049_agent_writing_materials",
+      "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "6",
+      "when": 1797382800009,
+      "tag": "0050_agent_final_proposals",
+      "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "6",
+      "when": 1797382800010,
+      "tag": "0051_agent_turn_page_context",
+      "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "6",
+      "when": 1797382800011,
+      "tag": "0052_agent_proposal_annotation_handling",
+      "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "6",
+      "when": 1797382800012,
+      "tag": "0053_agent_turn_skill_context",
+      "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "6",
+      "when": 1797382800013,
+      "tag": "0054_agent_cutover",
+      "breakpoints": true
+    },
+    {
+      "idx": 55,
+      "version": "6",
+      "when": 1797382800014,
+      "tag": "0055_agent_timestamps_seconds",
+      "breakpoints": true
     }
   ]
 }

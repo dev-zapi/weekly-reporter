@@ -226,7 +226,7 @@ func fulfillmentCount(ctx context.Context, q *db.Queries, itemID int64) (int, er
 
 // fulfillingEvent 是 getFulfillingEvents 的元素形状：eventTime 是 Date，
 // isManual 由 source 折算。
-type fulfillingEvent struct {
+type FulfillmentEvent struct {
 	ID        int64  `json:"id"`
 	Content   string `json:"content"`
 	EventTime string `json:"eventTime"`
@@ -235,14 +235,14 @@ type fulfillingEvent struct {
 
 // fulfillingEvents 复刻 getFulfillingEvents：链上去重、保留首次出现的行序
 // （TS 用 Set 去重并 push，顺序即查询行序）。
-func fulfillingEvents(ctx context.Context, q *db.Queries, itemID int64) ([]fulfillingEvent, error) {
+func fulfillingEvents(ctx context.Context, q *db.Queries, itemID int64) ([]FulfillmentEvent, error) {
 	chain, err := fulfillmentChain(ctx, q, itemID)
 	if err != nil {
 		return nil, err
 	}
 	// TS 在 chain.length === 0 时直接返回 []。
 	if len(chain) == 0 {
-		return []fulfillingEvent{}, nil
+		return []FulfillmentEvent{}, nil
 	}
 
 	rows, err := q.ListFulfillingEvents(ctx, chain)
@@ -251,13 +251,13 @@ func fulfillingEvents(ctx context.Context, q *db.Queries, itemID int64) ([]fulfi
 	}
 
 	seen := make(map[int64]struct{}, len(rows))
-	events := make([]fulfillingEvent, 0, len(rows))
+	events := make([]FulfillmentEvent, 0, len(rows))
 	for _, row := range rows {
 		if _, dup := seen[row.ID]; dup {
 			continue
 		}
 		seen[row.ID] = struct{}{}
-		events = append(events, fulfillingEvent{
+		events = append(events, FulfillmentEvent{
 			ID:        row.ID,
 			Content:   row.Content,
 			EventTime: isoMillis(row.EventTime),

@@ -16,8 +16,8 @@ import (
 )
 
 // seedFrozenDB 在临时 XDG_DATA_HOME 下造一个“已冻结到头部”的库：
-// 账本 41 行齐全，业务表不建——db migrate 的判定只看账本前缀，不看业务 schema。
-func seedFrozenDB(t *testing.T) (dataHome, dbPath string) {
+// 账本行齐全，业务表不建——db migrate 的判定只看账本前缀，不看业务 schema。
+func seedFrozenDB(t *testing.T) (dataHome, dbPath string, entries int) {
 	t.Helper()
 	corpus, err := migrate.DefaultCorpus()
 	if err != nil {
@@ -45,7 +45,7 @@ func seedFrozenDB(t *testing.T) (dataHome, dbPath string) {
 			t.Fatalf("insert ledger: %v", err)
 		}
 	}
-	return dataHome, dbPath
+	return dataHome, dbPath, corpus.Len()
 }
 
 func ledgerCount(t *testing.T, dbPath string) int {
@@ -63,7 +63,7 @@ func ledgerCount(t *testing.T, dbPath string) int {
 }
 
 func TestRunDBMigrateNoOpOnFrozenDatabase(t *testing.T) {
-	dataHome, dbPath := seedFrozenDB(t)
+	dataHome, dbPath, entries := seedFrozenDB(t)
 	t.Setenv("XDG_DATA_HOME", dataHome)
 
 	var stdout, stderr bytes.Buffer
@@ -73,13 +73,13 @@ func TestRunDBMigrateNoOpOnFrozenDatabase(t *testing.T) {
 	if !strings.Contains(stdout.String(), "no-op") {
 		t.Fatalf("no-op 应明说未写入任何行，实际 stdout=%q", stdout.String())
 	}
-	if n := ledgerCount(t, dbPath); n != 41 {
-		t.Fatalf("冻结库账本行数应保持 41，实际 %d", n)
+	if n := ledgerCount(t, dbPath); n != entries {
+		t.Fatalf("冻结库账本行数应保持 %d，实际 %d", entries, n)
 	}
 }
 
 func TestRunDBMigrateFailsClosedOnTamperedLedger(t *testing.T) {
-	dataHome, dbPath := seedFrozenDB(t)
+	dataHome, dbPath, entries := seedFrozenDB(t)
 	t.Setenv("XDG_DATA_HOME", dataHome)
 
 	db, err := sql.Open("sqlite", "file:"+dbPath)
@@ -98,7 +98,7 @@ func TestRunDBMigrateFailsClosedOnTamperedLedger(t *testing.T) {
 	if !strings.Contains(stderr.String(), "账本校验失败") {
 		t.Fatalf("应输出账本校验失败，实际 stderr=%q", stderr.String())
 	}
-	if n := ledgerCount(t, dbPath); n != 41 {
+	if n := ledgerCount(t, dbPath); n != entries {
 		t.Fatalf("fail closed 时账本不应被改动，实际 %d 行", n)
 	}
 }
@@ -110,5 +110,45 @@ func TestRunDBRejectsUnknownSubcommand(t *testing.T) {
 	}
 	if code := runDBWith(nil, &stdout, &stderr); code != 2 {
 		t.Fatalf("缺子命令应退出 2，实际 %d", code)
+	}
+}
+
+func TestAgentCutoverResumeInvalidatesEarlierFinalRevisionsOnce(t *testing.T) {
+	dataHome := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", dataHome)
+
+	var stdout, stderr bytes.Buffer
+	run := func(args ...string) string {
+		t.Helper()
+		stdout.Reset()
+		stderr.Reset()
+		if code := runDBWith(args, &stdout, &stderr); code != 0 {
+			t.Fatalf("wr db %v exited %d: %s", args, code, stderr.String())
+		}
+		return stdout.String()
+	}
+	run("migrate")
+	conn, err := sql.Open("sqlite", filepath.Join(dataHome, "weekly-reporter", "reports.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	if _, err := conn.Exec(`INSERT INTO reports (title, content, week_start, week_end, created_at, updated_at, legacy_final_revision)
+        VALUES ('Historical', 'Preserved final', '2026-07-12', '2026-07-18', 1, 1, 1)`); err != nil {
+		t.Fatal(err)
+	}
+
+	run("agent-cutover", "rollback")
+	for range 2 {
+		run("agent-cutover", "resume")
+	}
+
+	var content string
+	var revision int64
+	if err := conn.QueryRow("SELECT content, legacy_final_revision FROM reports").Scan(&content, &revision); err != nil {
+		t.Fatal(err)
+	}
+	if content != "Preserved final" || revision != 2 {
+		t.Fatalf("unexpected historical final after resume: %q at r%d", content, revision)
 	}
 }

@@ -1,6 +1,8 @@
 import { test, expect } from './generation-fixtures'
 import { SCRIPTED_AI_URL, scriptedInstruction } from './scripted-ai'
 
+test.use({ legacyGeneration: true })
+
 function proposalStep(input: {
   content: string
   changes: string[]

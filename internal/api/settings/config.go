@@ -256,37 +256,46 @@ func putConfigHandler(deps Deps) http.HandlerFunc {
 			return
 		}
 
-		existing, err := getAIConfig(r.Context(), deps.Queries)
-		if err != nil {
-			log.Printf("PUT /api/settings/ai error: %v", err)
-			respond.Error(w, http.StatusInternalServerError, "Failed to save AI settings", "SAVE_ERROR")
+		ctx := r.Context()
+		var saved *aiConfigRow
+		var invalid string
+		err = deps.Queries.InImmediateTx(ctx, func(q *db.Queries) error {
+			existing, err := getAIConfig(ctx, q)
+			if err != nil {
+				return err
+			}
+			effectiveKey, ok := effectiveString(fields, "apiKey", existing, func(c *aiConfigRow) string { return c.APIKey })
+			if !ok {
+				invalid = "API key is required"
+				return nil
+			}
+			effectiveModel, ok := effectiveString(fields, "model", existing, func(c *aiConfigRow) string { return c.Model })
+			if !ok {
+				invalid = "Model name is required"
+				return nil
+			}
+			protocol, ok, storageErr := protocolValue(fields["protocol"])
+			if storageErr {
+				return errors.New("unbindable protocol value")
+			}
+			if !ok {
+				invalid = "Invalid protocol"
+				return nil
+			}
+			saved, err = saveAIConfig(ctx, q, protocol, apiURLValue, effectiveKey, effectiveModel)
+			if err != nil {
+				return err
+			}
+			return saveModelParameters(ctx, q, saved, existing, fields)
+		})
+		if errors.Is(err, errInvalidModelParameters) {
+			invalid = err.Error()
+			err = nil
+		}
+		if invalid != "" {
+			respond.Error(w, http.StatusBadRequest, invalid, "INVALID_INPUT")
 			return
 		}
-
-		effectiveKey, ok := effectiveString(fields, "apiKey", existing, func(c *aiConfigRow) string { return c.APIKey })
-		if !ok {
-			respond.Error(w, http.StatusBadRequest, "API key is required", "INVALID_INPUT")
-			return
-		}
-		effectiveModel, ok := effectiveString(fields, "model", existing, func(c *aiConfigRow) string { return c.Model })
-		if !ok {
-			respond.Error(w, http.StatusBadRequest, "Model name is required", "INVALID_INPUT")
-			return
-		}
-		protocol, ok, storageErr := protocolValue(fields["protocol"])
-		if storageErr {
-			// better-sqlite3 只接受 number/string/bigint/buffer/null；布尔值在
-			// drizzle 的 text 列上会抛错，被 route.ts 的外层 catch 收成 500。
-			log.Printf("PUT /api/settings/ai error: unbindable protocol value")
-			respond.Error(w, http.StatusInternalServerError, "Failed to save AI settings", "SAVE_ERROR")
-			return
-		}
-		if !ok {
-			respond.Error(w, http.StatusBadRequest, "Invalid protocol", "INVALID_INPUT")
-			return
-		}
-
-		saved, err := saveAIConfig(r.Context(), deps.Queries, protocol, apiURLValue, effectiveKey, effectiveModel)
 		if err != nil {
 			log.Printf("PUT /api/settings/ai error: %v", err)
 			respond.Error(w, http.StatusInternalServerError, "Failed to save AI settings", "SAVE_ERROR")
@@ -378,7 +387,13 @@ func protocolValue(raw any) (value string, ok, storageErr bool) {
 
 func deleteConfigHandler(deps Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if err := clearAIConfig(r.Context(), deps.Queries); err != nil {
+		ctx := r.Context()
+		if err := deps.Queries.InImmediateTx(ctx, func(q *db.Queries) error {
+			if err := clearAIConfig(ctx, q); err != nil {
+				return err
+			}
+			return q.DeleteModelParameters(ctx)
+		}); err != nil {
 			log.Printf("DELETE /api/settings/ai error: %v", err)
 			respond.Error(w, http.StatusInternalServerError, "Failed to delete AI settings", "DELETE_ERROR")
 			return

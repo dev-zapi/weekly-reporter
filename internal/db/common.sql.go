@@ -132,7 +132,7 @@ func (q *Queries) InsertRawEvent(ctx context.Context, arg InsertRawEventParams) 
 }
 
 const insertReport = `-- name: InsertReport :one
-INSERT INTO reports (title, content, week_start, week_end, ai_style_override, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id, title, content, week_start, week_end, created_at, updated_at, ai_style_override
+INSERT INTO reports (title, content, week_start, week_end, ai_style_override, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id, title, content, week_start, week_end, created_at, updated_at, ai_style_override, legacy_final_revision
 `
 
 type InsertReportParams struct {
@@ -165,6 +165,7 @@ func (q *Queries) InsertReport(ctx context.Context, arg InsertReportParams) (Rep
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.AiStyleOverride,
+		&i.LegacyFinalRevision,
 	)
 	return i, err
 }

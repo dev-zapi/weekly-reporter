@@ -106,7 +106,6 @@ export function AIStyleWorkbench({ activeTab, onTabChange }: {
                         <small>{style.key}</small>
                       </span>
                       <span className={styles.parameterPair}>
-                        <b>T {style.temperature}</b>
                         <small>{aiStyleParameterLabel(style.detailLevel, 'detail')}</small>
                       </span>
                     </button>

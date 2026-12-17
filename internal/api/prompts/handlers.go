@@ -4,86 +4,18 @@ import (
 	"database/sql"
 	"errors"
 	"log"
-	"math"
 	"net/http"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/dev-zapi/weekly-reporter/internal/api/aiseed"
 	"github.com/dev-zapi/weekly-reporter/internal/api/jsdate"
 	"github.com/dev-zapi/weekly-reporter/internal/api/jsjson"
-	"github.com/dev-zapi/weekly-reporter/internal/api/jsnum"
 	"github.com/dev-zapi/weekly-reporter/internal/api/jsparse"
 	"github.com/dev-zapi/weekly-reporter/internal/api/respond"
 	"github.com/dev-zapi/weekly-reporter/internal/db"
 )
-
-// aiStyleJSON 是 ai_styles 行的响应形状（键名与 drizzle 属性名一致）：
-// temperature 列是 TEXT，所以行里是字符串；isDefault 是 boolean mode。
-type aiStyleJSON struct {
-	ID             int64   `json:"id"`
-	Key            string  `json:"key"`
-	Label          string  `json:"label"`
-	SystemPrompt   string  `json:"systemPrompt"`
-	Temperature    string  `json:"temperature"`
-	DetailLevel    *string `json:"detailLevel"`
-	ResultOriented *string `json:"resultOriented"`
-	IsDefault      bool    `json:"isDefault"`
-	CreatedAt      string  `json:"createdAt"`
-	UpdatedAt      string  `json:"updatedAt"`
-}
-
-func toAIStyleJSON(row db.AiStyle) aiStyleJSON {
-	return aiStyleJSON{
-		ID:             row.ID,
-		Key:            row.Key,
-		Label:          row.Label,
-		SystemPrompt:   row.SystemPrompt,
-		Temperature:    row.Temperature,
-		DetailLevel:    row.DetailLevel,
-		ResultOriented: row.ResultOriented,
-		IsDefault:      row.IsDefault == 1,
-		CreatedAt:      jsdate.ISOStringFromUnix(row.CreatedAt),
-		UpdatedAt:      jsdate.ISOStringFromUnix(row.UpdatedAt),
-	}
-}
-
-// aiStyleConfigJSON 是 rowToConfig 的结果：temperature 是 parseFloat 后的数字，
-// detailLevel / resultOriented 为 null 时整个键被 JSON.stringify 丢掉。
-type aiStyleConfigJSON struct {
-	Label          string  `json:"label"`
-	SystemPrompt   string  `json:"systemPrompt"`
-	Temperature    any     `json:"temperature"`
-	DetailLevel    *string `json:"detailLevel,omitempty"`
-	ResultOriented *string `json:"resultOriented,omitempty"`
-}
-
-// aiStyleWithConfigJSON 复刻 `{ ...row, config: rowToConfig(row) }`。
-type aiStyleWithConfigJSON struct {
-	aiStyleJSON
-	Config aiStyleConfigJSON `json:"config"`
-}
-
-func toAIStyleWithConfigJSON(row db.AiStyle) aiStyleWithConfigJSON {
-	config := aiStyleConfigJSON{
-		Label:          row.Label,
-		SystemPrompt:   row.SystemPrompt,
-		Temperature:    temperatureValue(row.Temperature),
-		DetailLevel:    row.DetailLevel,
-		ResultOriented: row.ResultOriented,
-	}
-	return aiStyleWithConfigJSON{aiStyleJSON: toAIStyleJSON(row), Config: config}
-}
-
-// temperatureValue 复刻 `parseFloat(row.temperature)` 的 JSON 输出：
-// 非数值或 ±Infinity 在 JSON.stringify 里是 null。
-func temperatureValue(text string) any {
-	number, ok := jsnum.ParseFloat(text)
-	if !ok || math.IsNaN(number) || math.IsInf(number, 0) {
-		return nil
-	}
-	return number
-}
 
 // listStylesHandler 复刻 GET /api/prompts/styles：先 ensureSeed，再按
 // createdAt 升序返回 {styles}。
@@ -91,19 +23,19 @@ func listStylesHandler(deps Deps, seeder *Seeder) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		seeder.Ensure(r.Context(), deps.Queries)
 
-		rows, err := deps.Queries.ListAIStylesForPromptRoutes(r.Context())
+		rows, err := ListStyles(r.Context(), deps.Queries)
 		if err != nil {
 			log.Printf("GET /api/prompts/styles error: %v", err)
 			respond.Error(w, http.StatusInternalServerError, "Failed to load styles", "FETCH_ERROR")
 			return
 		}
 
-		styles := make([]aiStyleWithConfigJSON, 0, len(rows))
+		styles := make([]StyleWithConfigJSON, 0, len(rows))
 		for _, row := range rows {
-			styles = append(styles, toAIStyleWithConfigJSON(row))
+			styles = append(styles, StyleWithConfigView(row))
 		}
 		respond.JSON(w, http.StatusOK, struct {
-			Styles []aiStyleWithConfigJSON `json:"styles"`
+			Styles []StyleWithConfigJSON `json:"styles"`
 		}{Styles: styles})
 	}
 }
@@ -118,27 +50,23 @@ func createStyleHandler(deps Deps) http.HandlerFunc {
 			return
 		}
 
-		input, ok := parseAIStyleBody(body)
+		input, ok := ParseStyleCreate(body)
 		if !ok {
 			respondValidation(w)
 			return
 		}
 
-		isDefault := int64(0)
-		if input.IsDefault.Present && input.IsDefault.Value {
-			isDefault = 1
-		}
-		now := time.Now().Unix()
-		row, err := deps.Queries.InsertAIStyleForPromptRoutes(r.Context(), db.InsertAIStyleForPromptRoutesParams{
-			Key:            input.Key.Value,
-			Label:          input.Label.Value,
-			SystemPrompt:   input.SystemPrompt.Value,
-			Temperature:    jsnum.FormatNumber(input.Temperature),
-			DetailLevel:    optionalPointer(input.DetailLevel),
-			ResultOriented: optionalPointer(input.ResultOriented),
-			IsDefault:      isDefault,
-			CreatedAt:      now,
-			UpdatedAt:      now,
+		var row db.AiStyle
+		err = deps.Queries.InImmediateTx(r.Context(), func(tx *db.Queries) error {
+			if err := aiseed.EnsureStyles(r.Context(), tx); err != nil {
+				return err
+			}
+			change, err := PrepareStyleCreate(r.Context(), tx, input)
+			if err != nil {
+				return err
+			}
+			row, err = change.Apply(r.Context(), tx, time.Now())
+			return err
 		})
 		if err != nil {
 			log.Printf("POST /api/prompts/styles error: %v", err)
@@ -147,8 +75,8 @@ func createStyleHandler(deps Deps) http.HandlerFunc {
 		}
 
 		respond.JSON(w, http.StatusCreated, struct {
-			Style aiStyleJSON `json:"style"`
-		}{Style: toAIStyleJSON(row)})
+			Style StyleJSON `json:"style"`
+		}{Style: StyleView(row)})
 	}
 }
 
@@ -166,15 +94,15 @@ func getStyleHandler(deps Deps) http.HandlerFunc {
 		}
 
 		respond.JSON(w, http.StatusOK, struct {
-			Style aiStyleJSON `json:"style"`
-		}{Style: toAIStyleJSON(row)})
+			Style StyleJSON `json:"style"`
+		}{Style: StyleView(row)})
 	}
 }
 
 // updateStyleHandler 复刻 PUT /api/prompts/styles/{id}。
 //
 // 顺序照 route.ts：body 解析 → partial 校验 → updateAIStyle（不存在 → 404）。
-// partial 里 temperature 带 default，缺失时按 0.3 写入（zod 4 实测行为）。
+// An omitted temperature retains the stored value.
 func updateStyleHandler(deps Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		body, err := jsjson.DecodeBody(r)
@@ -184,7 +112,7 @@ func updateStyleHandler(deps Deps) http.HandlerFunc {
 			return
 		}
 
-		input, ok := parseAIStylePartialBody(body)
+		input, ok := ParseStyleUpdate(body)
 		if !ok {
 			respondValidation(w)
 			return
@@ -196,33 +124,25 @@ func updateStyleHandler(deps Deps) http.HandlerFunc {
 			return
 		}
 
-		existing, err := deps.Queries.GetAIStyleForPromptRoutes(r.Context(), id)
+		var row db.AiStyle
+		err = deps.Queries.InImmediateTx(r.Context(), func(tx *db.Queries) error {
+			existing, err := GetStyleByID(r.Context(), tx, id)
+			if err != nil {
+				return err
+			}
+			change, err := PrepareStyleUpdate(r.Context(), tx, existing, input)
+			if err != nil {
+				return err
+			}
+			row, err = change.Apply(r.Context(), tx, time.Now())
+			return err
+		})
 		if errors.Is(err, sql.ErrNoRows) {
 			respond.Error(w, http.StatusNotFound, "Style not found", "STYLE_NOT_FOUND")
 			return
 		}
-		if err != nil {
-			log.Printf("PUT /api/prompts/styles/[id] error: %v", err)
-			respond.Error(w, http.StatusInternalServerError, "Failed to update style", "UPDATE_ERROR")
-			return
-		}
-
-		// updateAIStyle 的取值规则：`input.x !== undefined ? input.x : existing.x`
-		// （key/label/systemPrompt/isDefault 用 `??`，两者在 JSON 输入下等价）。
-		params := db.UpdateAIStyleForPromptRoutesParams{
-			Key:            optionalPointer(input.Key),
-			Label:          optionalPointer(input.Label),
-			SystemPrompt:   optionalPointer(input.SystemPrompt),
-			Temperature:    pointerTo(jsnum.FormatNumber(input.Temperature)),
-			DetailLevel:    optionalPointer(input.DetailLevel),
-			ResultOriented: optionalPointer(input.ResultOriented),
-			IsDefault:      optionalIntPointer(input.IsDefault),
-			UpdatedAt:      time.Now().Unix(),
-			ID:             existing.ID,
-		}
-		row, err := deps.Queries.UpdateAIStyleForPromptRoutes(r.Context(), params)
-		if errors.Is(err, sql.ErrNoRows) {
-			respond.Error(w, http.StatusNotFound, "Style not found", "STYLE_NOT_FOUND")
+		if errors.Is(err, ErrStyleDefaultRequired) {
+			respond.Error(w, http.StatusBadRequest, err.Error(), "VALIDATION_ERROR")
 			return
 		}
 		if err != nil {
@@ -232,8 +152,8 @@ func updateStyleHandler(deps Deps) http.HandlerFunc {
 		}
 
 		respond.JSON(w, http.StatusOK, struct {
-			Style aiStyleJSON `json:"style"`
-		}{Style: toAIStyleJSON(row)})
+			Style StyleJSON `json:"style"`
+		}{Style: StyleView(row)})
 	}
 }
 
@@ -250,47 +170,25 @@ func deleteStyleHandler(deps Deps) http.HandlerFunc {
 			return
 		}
 
-		existing, err := deps.Queries.GetAIStyleForPromptRoutes(r.Context(), id)
-		if errors.Is(err, sql.ErrNoRows) {
+		err := deps.Queries.InImmediateTx(r.Context(), func(tx *db.Queries) error {
+			existing, err := GetStyleByID(r.Context(), tx, id)
+			if err != nil {
+				return err
+			}
+			change, err := PrepareStyleDelete(r.Context(), tx, existing)
+			if err != nil {
+				return err
+			}
+			return change.Apply(r.Context(), tx, time.Now())
+		})
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
 			respondDeleteFailure(w, "风格不存在")
 			return
-		}
-		if err != nil {
-			log.Printf("DELETE /api/prompts/styles/[id] error: %v", err)
-			respond.Error(w, http.StatusInternalServerError, "Failed to delete style", "DELETE_ERROR")
+		case errors.Is(err, ErrLastStyle), errors.Is(err, ErrDeleteDefaultStyle):
+			respondDeleteFailure(w, err.Error())
 			return
-		}
-
-		count, err := deps.Queries.CountAIStylesForPromptRoutes(r.Context())
-		if err != nil {
-			log.Printf("DELETE /api/prompts/styles/[id] error: %v", err)
-			respond.Error(w, http.StatusInternalServerError, "Failed to delete style", "DELETE_ERROR")
-			return
-		}
-		if count <= 1 {
-			respondDeleteFailure(w, "无法删除最后一个风格")
-			return
-		}
-		if existing.IsDefault != 0 {
-			respondDeleteFailure(w, "默认风格不能删除，请先将其他风格设为默认")
-			return
-		}
-
-		// 清除引用该风格的报告与模板（ADR-0005 的删除语义）。
-		if err := deps.Queries.ClearReportStyleOverrideForPromptRoutes(r.Context(), &existing.Key); err != nil {
-			log.Printf("DELETE /api/prompts/styles/[id] error: %v", err)
-			respond.Error(w, http.StatusInternalServerError, "Failed to delete style", "DELETE_ERROR")
-			return
-		}
-		if err := deps.Queries.ResetTemplateStyleForPromptRoutes(r.Context(), db.ResetTemplateStyleForPromptRoutesParams{
-			UpdatedAt: time.Now().Unix(),
-			AiStyle:   existing.Key,
-		}); err != nil {
-			log.Printf("DELETE /api/prompts/styles/[id] error: %v", err)
-			respond.Error(w, http.StatusInternalServerError, "Failed to delete style", "DELETE_ERROR")
-			return
-		}
-		if err := deps.Queries.DeleteAIStyleForPromptRoutes(r.Context(), existing.ID); err != nil {
+		case err != nil:
 			log.Printf("DELETE /api/prompts/styles/[id] error: %v", err)
 			respond.Error(w, http.StatusInternalServerError, "Failed to delete style", "DELETE_ERROR")
 			return
@@ -312,7 +210,19 @@ func setDefaultStyleHandler(deps Deps) http.HandlerFunc {
 			return
 		}
 
-		existing, err := deps.Queries.GetAIStyleForPromptRoutes(r.Context(), id)
+		var row db.AiStyle
+		err := deps.Queries.InImmediateTx(r.Context(), func(tx *db.Queries) error {
+			existing, err := GetStyleByID(r.Context(), tx, id)
+			if err != nil {
+				return err
+			}
+			change, err := PrepareStyleDefault(r.Context(), tx, existing)
+			if err != nil {
+				return err
+			}
+			row, err = change.Apply(r.Context(), tx, time.Now())
+			return err
+		})
 		if errors.Is(err, sql.ErrNoRows) {
 			respond.Error(w, http.StatusNotFound, "Style not found", "STYLE_NOT_FOUND")
 			return
@@ -323,32 +233,10 @@ func setDefaultStyleHandler(deps Deps) http.HandlerFunc {
 			return
 		}
 
-		now := time.Now().Unix()
-		if err := deps.Queries.ClearAIStyleDefaultsForPromptRoutes(r.Context(), now); err != nil {
-			log.Printf("PATCH /api/prompts/styles/[id] error: %v", err)
-			respond.Error(w, http.StatusInternalServerError, "Failed to set default style", "UPDATE_ERROR")
-			return
-		}
-		if err := deps.Queries.SetAIStyleDefaultForPromptRoutes(r.Context(), db.SetAIStyleDefaultForPromptRoutesParams{
-			UpdatedAt: now,
-			ID:        existing.ID,
-		}); err != nil {
-			log.Printf("PATCH /api/prompts/styles/[id] error: %v", err)
-			respond.Error(w, http.StatusInternalServerError, "Failed to set default style", "UPDATE_ERROR")
-			return
-		}
-
-		row, err := deps.Queries.GetAIStyleForPromptRoutes(r.Context(), existing.ID)
-		if err != nil {
-			log.Printf("PATCH /api/prompts/styles/[id] error: %v", err)
-			respond.Error(w, http.StatusInternalServerError, "Failed to set default style", "UPDATE_ERROR")
-			return
-		}
-
 		respond.JSON(w, http.StatusOK, struct {
-			Style   aiStyleJSON `json:"style"`
-			Message string      `json:"message"`
-		}{Style: toAIStyleJSON(row), Message: "Style set as default"})
+			Style   StyleJSON `json:"style"`
+			Message string    `json:"message"`
+		}{Style: StyleView(row), Message: "Style set as default"})
 	}
 }
 
@@ -457,34 +345,13 @@ func getAIStyle(deps Deps, r *http.Request) (db.AiStyle, error) {
 	if !ok {
 		return db.AiStyle{}, sql.ErrNoRows
 	}
-	return deps.Queries.GetAIStyleForPromptRoutes(r.Context(), id)
+	return GetStyleByID(r.Context(), deps.Queries, id)
 }
 
 // parseStyleID 复刻 route.ts 里的 `parseInt(id)`（无 radix）。
 func parseStyleID(r *http.Request) (int64, bool) {
 	return jsparse.ParseInt(chi.URLParam(r, "id"))
 }
-
-// optionalPointer 把 optionalString 折成 sqlc 的 *string。
-func optionalPointer(value optionalString) *string {
-	if !value.Present {
-		return nil
-	}
-	return &value.Value
-}
-
-func optionalIntPointer(value optionalBool) *int64 {
-	if !value.Present {
-		return nil
-	}
-	var encoded int64
-	if value.Value {
-		encoded = 1
-	}
-	return &encoded
-}
-
-func pointerTo(value string) *string { return &value }
 
 // respondValidation 复刻 zod 失败的 400 形状（prompts 路由不带 details）。
 func respondValidation(w http.ResponseWriter) {

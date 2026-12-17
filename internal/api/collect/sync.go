@@ -277,27 +277,10 @@ func runSync(ctx context.Context, queries *db.Queries, source sourceRecord, adap
 
 	// collectOneBranch 是 TS 里同名闭包：单分支采集 + 结果记账。
 	collectOneBranch := func(branchName string, cursorTime *string, skipPull bool) {
-		var since *time.Time
-		if !resync && cursorTime != nil {
-			parsed, ok := parseJSTime(*cursorTime)
-			if !ok {
-				message := "Invalid time value"
-				branchResults = append(branchResults, branchSyncResult{
-					Name: branchName, Status: "failed", CommitsCount: 0, Error: &message,
-				})
-				return
-			}
-			since = &parsed
+		if resync {
+			cursorTime = nil
 		}
-
-		until := now
-		commits, err := adapter.fetchCommits(ctx, fetchOptions{
-			Config:   source.Config,
-			Branch:   branchName,
-			Since:    since,
-			Until:    &until,
-			SkipPull: skipPull,
-		})
+		commits, err := fetchBranchCommits(ctx, adapter, source.Config, branchName, cursorTime, now, skipPull, false)
 		if err != nil {
 			message := err.Error()
 			branchResults = append(branchResults, branchSyncResult{
@@ -310,14 +293,8 @@ func runSync(ctx context.Context, queries *db.Queries, source sourceRecord, adap
 		for _, commit := range commits {
 			branchCommits = append(branchCommits, branchCommit{commit: commit, branchName: branchName})
 		}
-		if len(commits) > 0 {
-			max := commits[0].CommitterDate
-			for _, commit := range commits[1:] {
-				if commit.CommitterDate.After(max) {
-					max = commit.CommitterDate
-				}
-			}
-			branchMaxCommitterDate[branchName] = max
+		if latest, ok := latestCommitterDate(commits); ok {
+			branchMaxCommitterDate[branchName] = latest
 		}
 		branchResults = append(branchResults, branchSyncResult{
 			Name: branchName, Status: "success", CommitsCount: len(commits),
@@ -455,6 +432,33 @@ func runSync(ctx context.Context, queries *db.Queries, source sourceRecord, adap
 		EventsCount:  eventsCount,
 		Branches:     &branchResults,
 	}, nil
+}
+
+func fetchBranchCommits(ctx context.Context, adapter gitAdapter, config sourceConfig, name string, cursor *string, until time.Time, skipPull, approvedLocalBranch bool) ([]gitCommit, error) {
+	var since *time.Time
+	if cursor != nil {
+		parsed, ok := parseJSTime(*cursor)
+		if !ok {
+			return nil, errors.New("Invalid time value")
+		}
+		since = &parsed
+	}
+	return adapter.fetchCommits(ctx, fetchOptions{
+		Config: config, Branch: name, Since: since, Until: &until, SkipPull: skipPull, ApprovedLocalBranch: approvedLocalBranch,
+	})
+}
+
+func latestCommitterDate(commits []gitCommit) (time.Time, bool) {
+	if len(commits) == 0 {
+		return time.Time{}, false
+	}
+	latest := commits[0].CommitterDate
+	for _, commit := range commits[1:] {
+		if commit.CommitterDate.After(latest) {
+			latest = commit.CommitterDate
+		}
+	}
+	return latest, true
 }
 
 // classifySyncError 复刻 sync.ts 外层 catch 的 unavailable 判定。

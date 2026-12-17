@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useLayoutEffect, useRef } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import {
@@ -9,13 +9,25 @@ import {
   FileDiff,
   LoaderCircle,
   ShieldCheck,
+  History,
 } from 'lucide-react'
 import type { PublicGenerationSummary } from '@/lib/generation/public-summary'
 import type { ReviewableProposal } from '@/lib/generation/stream'
 import { lineDiff } from '@/lib/generation/diff'
+import { annotationBlocks, getReportBlockElement } from '@/components/report/annotations/blocks'
+import { blockTextRange, mapBlockText } from '@/components/report/annotations/dom-map'
+import type { AnchorLocation } from '@/components/report/annotations/impact'
 import styles from './generation.module.css'
 
-type ReviewTab = 'preview' | 'source' | 'diff'
+type ReviewTab = 'preview' | 'source' | 'diff' | 'previous'
+
+export type ProposalAnchorJump = {
+  document: 'previous' | 'preview'
+  location: AnchorLocation
+}
+
+const annotatedMarkdown = [remarkGfm, annotationBlocks]
+const proposalHighlight = 'proposal-annotation'
 
 export function ProposalReviewPanel({
   proposal,
@@ -28,8 +40,6 @@ export function ProposalReviewPanel({
   accepting: boolean
   onAccept: () => void
 }) {
-  const [tab, setTab] = useState<ReviewTab>('preview')
-  const diff = useMemo(() => proposal && proposal.baselineContent != null ? lineDiff(proposal.baselineContent, proposal.content) : [], [proposal])
   if (!proposal) {
     return (
       <div className={styles.proposalEmpty}>
@@ -93,50 +103,7 @@ export function ProposalReviewPanel({
         </li>
       </ul>
 
-      <div role="tablist" aria-label="Proposal views" className={styles.proposalTabs}>
-        {([
-          ['preview', Eye, 'Rendered preview'],
-          ['source', Code2, 'Markdown source'],
-          ['diff', FileDiff, 'Difference'],
-        ] as const).map(([value, Icon, label]) => (
-          <button
-            key={value}
-            role="tab"
-            aria-selected={tab === value}
-            type="button"
-            onClick={() => setTab(value)}
-            disabled={value === 'diff' && proposal.baselineContent == null}
-            className={`${styles.proposalTab} ${tab === value ? styles.proposalTabActive : ''}`}
-          >
-            <Icon className={styles.tabIcon} size={14} aria-hidden="true" />
-            {label}
-          </button>
-        ))}
-      </div>
-
-      {tab === 'preview' && (
-        <div role="tabpanel" className={styles.proposalPreview}>
-          <div className={styles.proposalDocument} data-testid="proposal-document">
-            <ReactMarkdown remarkPlugins={[remarkGfm]}>{proposal.content}</ReactMarkdown>
-          </div>
-        </div>
-      )}
-      {tab === 'source' && (
-        <pre role="tabpanel" data-testid="proposal-markdown-source" className={styles.proposalSource}>{proposal.content}</pre>
-      )}
-      {tab === 'diff' && proposal.baselineContent != null && (
-        <div role="tabpanel" className={styles.diffBox}>
-          {diff.map((line, index) => (
-            <div
-              key={index}
-              data-diff-type={line.type}
-              className={`${styles.diffLine} ${line.type === 'add' ? styles.diffAdd : line.type === 'remove' ? styles.diffRemove : styles.diffContext}`}
-            >
-              {line.type === 'add' ? '+' : line.type === 'remove' ? '-' : ' '} {line.value || ' '}
-            </div>
-          ))}
-        </div>
-      )}
+      <ProposalDocumentViews content={proposal.content} baselineContent={proposal.baselineContent} />
 
       {editable && proposal.status === 'pending' && (
         <button type="button" className={styles.acceptButton} onClick={onAccept} disabled={accepting}>
@@ -151,6 +118,100 @@ export function ProposalReviewPanel({
         saving.
       </p>
     </div>
+  )
+}
+
+export function ProposalDocumentViews({
+  content,
+  baselineContent,
+  initialTab = 'preview',
+  annotationNavigation,
+  anchorJump,
+}: {
+  content: string
+  baselineContent?: string | null
+  initialTab?: ReviewTab
+  annotationNavigation?: boolean
+  anchorJump?: ProposalAnchorJump
+}) {
+  const [tab, setTab] = useState<ReviewTab>(initialTab)
+  const documentRef = useRef<HTMLDivElement>(null)
+  const diff = useMemo(() => baselineContent != null ? lineDiff(baselineContent, content) : [], [baselineContent, content])
+  useLayoutEffect(() => {
+    const root = documentRef.current
+    if (!root || !anchorJump || tab !== anchorJump.document) return
+    const { block, start, end } = anchorJump.location
+    const element = getReportBlockElement(root, block)
+    if (!element) return
+    const range = blockTextRange(mapBlockText(element), start, end)
+    if (range && typeof Highlight === 'function') {
+      CSS.highlights.set(proposalHighlight, new Highlight(range))
+    }
+    element.dataset.proposalAnchor = 'selected'
+    element.setAttribute('tabindex', '-1')
+    element.focus({ preventScroll: true })
+    element.scrollIntoView({ block: 'center' })
+    return () => {
+      delete element.dataset.proposalAnchor
+      element.removeAttribute('tabindex')
+      CSS.highlights?.delete(proposalHighlight)
+    }
+  }, [anchorJump, tab])
+
+  return (
+    <>
+      <div role="tablist" aria-label="Proposal views" className={styles.proposalTabs}>
+        {([
+          ['preview', Eye, 'Rendered preview'],
+          ['source', Code2, 'Markdown source'],
+          ['diff', FileDiff, 'Difference'],
+          ...(annotationNavigation && baselineContent ? [['previous', History, 'Previous final']] as const : []),
+        ] as const).map(([value, Icon, label]) => (
+          <button
+            key={value}
+            role="tab"
+            aria-selected={tab === value}
+            type="button"
+            onClick={() => setTab(value)}
+            disabled={value === 'diff' && baselineContent == null}
+            className={`${styles.proposalTab} ${tab === value ? styles.proposalTabActive : ''}`}
+          >
+            <Icon className={styles.tabIcon} size={14} aria-hidden="true" />
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {(tab === 'preview' || tab === 'previous') && (
+        <div role="tabpanel" className={styles.proposalPreview}>
+          <div
+            ref={documentRef}
+            className={styles.proposalDocument}
+            data-testid={tab === 'preview' ? 'proposal-document' : 'proposal-baseline'}
+          >
+            <ReactMarkdown remarkPlugins={annotationNavigation ? annotatedMarkdown : [remarkGfm]}>
+              {tab === 'preview' ? content : baselineContent}
+            </ReactMarkdown>
+          </div>
+        </div>
+      )}
+      {tab === 'source' && (
+        <pre role="tabpanel" data-testid="proposal-markdown-source" className={styles.proposalSource}>{content}</pre>
+      )}
+      {tab === 'diff' && baselineContent != null && (
+        <div role="tabpanel" className={styles.diffBox}>
+          {diff.map((line, index) => (
+            <div
+              key={index}
+              data-diff-type={line.type}
+              className={`${styles.diffLine} ${line.type === 'add' ? styles.diffAdd : line.type === 'remove' ? styles.diffRemove : styles.diffContext}`}
+            >
+              {line.type === 'add' ? '+' : line.type === 'remove' ? '-' : ' '} {line.value || ' '}
+            </div>
+          ))}
+        </div>
+      )}
+    </>
   )
 }
 

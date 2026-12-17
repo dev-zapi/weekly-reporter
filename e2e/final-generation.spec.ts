@@ -2,6 +2,8 @@ import { test, expect } from './generation-fixtures'
 import { disposeHistoricalReports, seedHistoricalReports } from './historical-fixtures'
 import { scriptedInstruction } from './scripted-ai'
 
+test.use({ legacyGeneration: true })
+
 const acceptedContent = '# 本周完成\n\n- 完成确定性 E2E 验收\n\n## 下周计划\n\n- 保持验收夹具稳定'
 
 function proposalStep(content = acceptedContent) {

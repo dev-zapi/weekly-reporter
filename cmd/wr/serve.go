@@ -95,12 +95,29 @@ func runServe(args []string) error {
 
 	// ---- 账本校验（ADR-0026，蓝图 §4 启动序列）----
 	// 读 env 之后、挂路由与 embed 之前：只读校验 __drizzle_migrations 的已应用集合
-	// 等于冻结头部（41/41），容忍历史怪癖；失败 fail closed 拒启，绝不执行迁移 SQL。
+	// 等于内嵌语料头部，容忍历史怪癖；失败 fail closed 拒启，绝不执行迁移 SQL。
 	// 显式迁移只在 `wr db migrate`。
 	if err := validateLedger(conn); err != nil {
 		return fmt.Errorf("migration ledger verification failed: %w", err)
 	}
 	// ---------------------------------------------
+
+	queries := db.New(conn)
+	legacyGeneration := legacyReportGenerationBuild == "true"
+	if err := verifyGenerationMode(context.Background(), queries, legacyGeneration); err != nil {
+		return err
+	}
+
+	recoveredAt := time.Now().Unix()
+	recoveryCtx := context.Background()
+	if err := queries.InImmediateTx(recoveryCtx, func(tx *db.Queries) error {
+		if err := tx.RecoverAgentSyncReceipts(recoveryCtx); err != nil {
+			return err
+		}
+		return tx.RecoverAgentTurns(recoveryCtx, &recoveredAt)
+	}); err != nil {
+		return fmt.Errorf("recover interrupted Agent turns: %w", err)
+	}
 
 	spa, err := web.Handler()
 	if err != nil {
@@ -111,10 +128,11 @@ func runServe(args []string) error {
 		Auth: auth.Options{
 			Disabled:     cfg.AuthDisabled,
 			PasswordPath: cfg.AuthPath,
-			Store:        auth.QueriesStore{Queries: db.New(conn)},
+			Store:        auth.QueriesStore{Queries: queries},
 		},
-		Queries: db.New(conn),
-		SPA:     spa,
+		Queries:                queries,
+		LegacyReportGeneration: legacyGeneration,
+		SPA:                    spa,
 	})
 
 	server := &http.Server{
@@ -133,4 +151,26 @@ func runServe(args []string) error {
 // 独立函数保留启动序列的形状：接线只改函数体、不动调用位置。
 func validateLedger(conn *sql.DB) error {
 	return migrate.Verify(context.Background(), conn)
+}
+
+// The migration ledger verifies schema compatibility. The cutover state also
+// ensures the chosen artifact matches the operating mode of this database.
+func verifyGenerationMode(ctx context.Context, queries *db.Queries, legacyBuild bool) error {
+	enabled, err := queries.LegacyReportGenerationEnabled(ctx)
+	if err != nil {
+		return fmt.Errorf("read Agent cutover state: %w", err)
+	}
+	if legacyBuild {
+		adopted, err := queries.HasEverAdoptedAgentProposal(ctx)
+		if err != nil {
+			return fmt.Errorf("check Agent adoption history: %w", err)
+		}
+		if adopted {
+			return errAgentSourceAlreadyAdopted
+		}
+	}
+	if legacyBuild != enabled {
+		return errors.New("binary does not match the database's generation mode; check wr db agent-cutover status")
+	}
+	return nil
 }

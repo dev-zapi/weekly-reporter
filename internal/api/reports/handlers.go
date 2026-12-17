@@ -8,7 +8,6 @@ import (
 	"math"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -19,7 +18,6 @@ import (
 	"github.com/dev-zapi/weekly-reporter/internal/api/jsparse"
 	"github.com/dev-zapi/weekly-reporter/internal/api/jsstr"
 	"github.com/dev-zapi/weekly-reporter/internal/api/respond"
-	"github.com/dev-zapi/weekly-reporter/internal/db"
 	reportlib "github.com/dev-zapi/weekly-reporter/internal/reports"
 	"github.com/dev-zapi/weekly-reporter/internal/wiretime"
 )
@@ -53,13 +51,6 @@ func parseSessionID(r *http.Request) (int64, bool) {
 
 // ---- GET /api/reports ----
 
-// reportListItem 是列表的一行：报告字段 + content 覆盖 + variants。
-type reportListItem struct {
-	reportlib.ReportJSON
-	Content  string                  `json:"content"`
-	Variants []reportlib.VariantJSON `json:"variants"`
-}
-
 func listReportsHandler(deps Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()
@@ -77,72 +68,18 @@ func listReportsHandler(deps Deps) http.HandlerFunc {
 			return
 		}
 
-		pageRows, err := deps.Queries.ListReportsForReportRoutes(r.Context(), db.ListReportsForReportRoutesParams{
-			Limit:  limitParam,
-			Offset: offsetParam,
-		})
+		items, total, err := reportlib.List(r.Context(), deps.Queries, limitParam, offsetParam)
 		if err != nil {
 			log.Printf("GET /api/reports error: %v", err)
 			respond.Error(w, http.StatusInternalServerError, "Failed to fetch reports", "FETCH_ERROR")
 			return
 		}
 
-		// route.ts 只在当前页非空时才查询变体表，且查询不带 WHERE（全表）。
-		variantRows := []db.ListReportVariantsForReportRoutesRow{}
-		if len(pageRows) > 0 {
-			variantRows, err = deps.Queries.ListReportVariantsForReportRoutes(r.Context(), db.ListReportVariantsForReportRoutesParams{
-				IDFilter:     int64(0),
-				ReportFilter: int64(0),
-			})
-			if err != nil {
-				// route.ts 用 try/catch 吞掉变体查询错误（兼容旧 adapter）。
-				log.Printf("GET /api/reports variants error: %v", err)
-				variantRows = []db.ListReportVariantsForReportRoutesRow{}
-			}
-		}
-
-		variantsByReport := make(map[int64][]reportlib.VariantJSON, len(variantRows))
-		for _, variant := range reportlib.VariantsToJSON(variantRows) {
-			variantsByReport[variant.ReportID] = append(variantsByReport[variant.ReportID], variant)
-		}
-
-		items := make([]reportListItem, 0, len(pageRows))
-		for _, row := range pageRows {
-			report := reportlib.ReportToJSON(row)
-			variants := variantsByReport[row.ID]
-			if variants == nil {
-				variants = []reportlib.VariantJSON{}
-			}
-			content := report.Content
-			for _, variant := range variants {
-				if variant.Variant != "personal" {
-					continue
-				}
-				if variant.FinalContent != nil {
-					content = *variant.FinalContent
-				} else {
-					// `?? ` 只跳过 null/undefined：sourceDraft 是 NOT NULL 列，
-					// 空串也会覆盖 report.content。
-					content = variant.SourceDraft
-				}
-				break
-			}
-			items = append(items, reportListItem{ReportJSON: report, Content: content, Variants: variants})
-		}
-
-		// total 走全表 COUNT；route.ts 的错误兜底是 allReports.length，但真实库上
-		// 两次查询共享同一连接，前一查询成功时这里不会单独失败。
-		total, err := deps.Queries.CountReportsForReportRoutes(r.Context())
-		if err != nil {
-			log.Printf("GET /api/reports count error: %v", err)
-			total = int64(len(pageRows))
-		}
-
 		respond.JSON(w, http.StatusOK, struct {
-			Reports  []reportListItem `json:"reports"`
-			Total    int64            `json:"total"`
-			Page     any              `json:"page"`
-			PageSize any              `json:"pageSize"`
+			Reports  []reportlib.ReportListItem `json:"reports"`
+			Total    int64                      `json:"total"`
+			Page     any                        `json:"page"`
+			PageSize any                        `json:"pageSize"`
 		}{
 			Reports:  items,
 			Total:    total,
@@ -327,11 +264,6 @@ func previewHandler(deps Deps) http.HandlerFunc {
 
 // ---- GET /api/reports/search ----
 
-type searchResultItem struct {
-	reportlib.ReportJSON
-	Variants []reportlib.VariantJSON `json:"variants"`
-}
-
 // searchDateKey 把一个搜索日期参数折算成 date-only 周期键。
 //
 // 空串表示未过滤（ok=true）。非空时必须能按请求偏移折出日历日——date-only 与
@@ -350,7 +282,7 @@ func searchDateKey(raw string) (key string, ok bool) {
 func searchHandler(deps Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()
-		searchQuery := lowerJS(trimJS(query.Get("q")))
+		searchQuery := query.Get("q")
 		startDate, startOK := searchDateKey(query.Get("startDate"))
 		if !startOK {
 			// 与 events/plans 同构：日期参数非法一律 {error, code} + 格式示例。
@@ -363,108 +295,20 @@ func searchHandler(deps Deps) http.HandlerFunc {
 			return
 		}
 
-		reportRows, err := deps.Queries.ListReportsForReportRoutes(r.Context(), db.ListReportsForReportRoutesParams{
-			Limit:  -1,
-			Offset: 0,
-		})
+		results, err := reportlib.Search(r.Context(), deps.Queries, searchQuery, startDate, endDate, "")
 		if err != nil {
 			log.Printf("GET /api/reports/search error: %v", err)
 			respond.Error(w, http.StatusInternalServerError, "Search failed", "SEARCH_ERROR")
 			return
-		}
-		variantRows, err := deps.Queries.ListReportVariantsForReportRoutes(r.Context(), db.ListReportVariantsForReportRoutesParams{
-			IDFilter:     int64(0),
-			ReportFilter: int64(0),
-		})
-		if err != nil {
-			log.Printf("GET /api/reports/search error: %v", err)
-			respond.Error(w, http.StatusInternalServerError, "Search failed", "SEARCH_ERROR")
-			return
-		}
-		variantsByReport := make(map[int64][]reportlib.VariantJSON, len(variantRows))
-		for _, variant := range reportlib.VariantsToJSON(variantRows) {
-			variantsByReport[variant.ReportID] = append(variantsByReport[variant.ReportID], variant)
-		}
-
-		results := make([]searchResultItem, 0, len(reportRows))
-		for _, row := range reportRows {
-			report := reportlib.ReportToJSON(row)
-			// 日期过滤是字符串比较（`report.weekStart < startDate`）。
-			if startDate != "" && report.WeekStart < startDate {
-				continue
-			}
-			if endDate != "" && report.WeekEnd > endDate {
-				continue
-			}
-			variants := variantsByReport[row.ID]
-			if variants == nil {
-				variants = []reportlib.VariantJSON{}
-			}
-			if searchQuery != "" {
-				// `[title, content, ...variants.flatMap(v => [v.sourceDraft, v.finalContent ?? ''])]
-				//   .join('\n').toLowerCase()`：finalContent 为 null 时仍占一个空元素。
-				parts := make([]string, 0, 2+2*len(variants))
-				parts = append(parts, report.Title, report.Content)
-				for _, variant := range variants {
-					parts = append(parts, variant.SourceDraft)
-					if variant.FinalContent != nil {
-						parts = append(parts, *variant.FinalContent)
-					} else {
-						parts = append(parts, "")
-					}
-				}
-				if !containsFold(strings.Join(parts, "\n"), searchQuery) {
-					continue
-				}
-			}
-			results = append(results, searchResultItem{ReportJSON: report, Variants: variants})
 		}
 
 		respond.JSON(w, http.StatusOK, struct {
-			Reports []searchResultItem `json:"reports"`
+			Reports []reportlib.SearchResultItem `json:"reports"`
 		}{Reports: results})
 	}
 }
 
-// containsFold 复刻 `text.toLowerCase().includes(query)`（query 已 lowercase）。
-func containsFold(text, lowerQuery string) bool {
-	return indexOfLower(lowerJS(text), lowerQuery) >= 0
-}
-
-func indexOfLower(haystack, needle string) int {
-	if needle == "" {
-		return 0
-	}
-	for index := 0; index+len(needle) <= len(haystack); index++ {
-		if haystack[index:index+len(needle)] == needle {
-			return index
-		}
-	}
-	return -1
-}
-
 // ---- GET /api/reports/{id} ----
-
-// legacyVariant 是变体表为空时伪造的个人版变体（route.ts 的兼容分支）。
-func legacyVariant(report reportlib.ReportJSON) reportlib.VariantJSON {
-	return reportlib.VariantJSON{
-		ID:                        -report.ID,
-		ReportID:                  report.ID,
-		Variant:                   "personal",
-		SourceDraft:               reportlib.EmptySourceDraft,
-		FinalContent:              &report.Content,
-		FinalStatus:               "current",
-		TemplateID:                nil,
-		TemplateName:              nil,
-		TemplateContent:           nil,
-		StructureCompletenessRule: json.RawMessage("null"),
-		AiStyle:                   report.AiStyleOverride,
-		AcceptedProposalID:        nil,
-		SourceRevision:            0,
-		CreatedAt:                 report.CreatedAt,
-		UpdatedAt:                 report.UpdatedAt,
-	}
-}
 
 func getReportHandler(deps Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -486,8 +330,8 @@ func getReportHandler(deps Deps) http.HandlerFunc {
 		}
 
 		variants := bundle.Variants
-		if len(variants) == 0 {
-			variants = []reportlib.VariantJSON{legacyVariant(bundle.Report)}
+		if len(variants) == 0 || (bundle.Report.LegacyFinalRevision > 0 && findVariantJSON(variants, "personal") == nil) {
+			variants = append(variants, reportlib.LegacyVariant(bundle.Report))
 		}
 		content := bundle.Report.Content
 		for _, variant := range variants {
@@ -528,7 +372,21 @@ func updateReportHandler(deps Deps) http.HandlerFunc {
 			return
 		}
 
-		existing, err := deps.Queries.GetReportForReportRoutes(r.Context(), reportID)
+		var title string
+		object, isObject := body.(map[string]any)
+		if isObject {
+			title, _ = object["title"].(string)
+		}
+		if body == nil {
+			_, err := deps.Queries.GetReportForReportRoutes(r.Context(), reportID)
+			if errors.Is(err, sql.ErrNoRows) {
+				respond.Error(w, http.StatusNotFound, "Report not found", "NOT_FOUND")
+				return
+			}
+			respond.Error(w, http.StatusInternalServerError, "Failed to update report", "UPDATE_ERROR")
+			return
+		}
+		updated, err := reportlib.UpdateTitle(r.Context(), deps.Queries, reportID, title, nowUnix())
 		if errors.Is(err, sql.ErrNoRows) {
 			respond.Error(w, http.StatusNotFound, "Report not found", "NOT_FOUND")
 			return
@@ -537,39 +395,11 @@ func updateReportHandler(deps Deps) http.HandlerFunc {
 			respond.Error(w, http.StatusInternalServerError, "Failed to update report", "UPDATE_ERROR")
 			return
 		}
-
-		title := existing.Title
-		object, isObject := body.(map[string]any)
-		if !isObject {
-			// `typeof body.title === 'string'`：null/数组/原始值都让 route.ts 抛
-			// TypeError（null）或回落到原值（其余）——统一按「保持原标题」处理。
-			if body == nil {
-				respond.Error(w, http.StatusInternalServerError, "Failed to update report", "UPDATE_ERROR")
-				return
-			}
-		} else if value, present := object["title"]; present {
-			if text, isString := value.(string); isString && trimJS(text) != "" {
-				title = trimJS(text)
-			}
-		}
-
-		updated, err := deps.Queries.UpdateReportTitleForReportRoutes(r.Context(), db.UpdateReportTitleForReportRoutesParams{
-			Title:     title,
-			UpdatedAt: nowUnix(),
-			ID:        reportID,
-		})
-		if err != nil {
-			respond.Error(w, http.StatusInternalServerError, "Failed to update report", "UPDATE_ERROR")
-			return
-		}
-		respond.JSON(w, http.StatusOK, reportlib.ReportToJSON(updated))
+		respond.JSON(w, http.StatusOK, updated)
 	}
 }
 
 // ---- DELETE /api/reports/{id} ----
-
-// auditRecordRequiredMessage 是 route.ts 里 409 的固定文案。
-const auditRecordRequiredMessage = "This report contains generation audit records for an accepted final version. Keep the report or archive its sessions first."
 
 func deleteReportHandler(deps Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -579,53 +409,15 @@ func deleteReportHandler(deps Deps) http.HandlerFunc {
 			return
 		}
 
-		_, err := deps.Queries.GetReportForReportRoutes(r.Context(), reportID)
-		if errors.Is(err, sql.ErrNoRows) {
+		err := reportlib.Delete(r.Context(), deps.Queries, reportID)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
 			respond.Error(w, http.StatusNotFound, "Report not found", "NOT_FOUND")
 			return
-		}
-		if err != nil {
-			respond.Error(w, http.StatusInternalServerError, "Failed to delete report", "DELETE_ERROR")
+		case errors.Is(err, reportlib.ErrAcceptedReportAuditRequired):
+			respond.Error(w, http.StatusConflict, err.Error(), "AUDIT_RECORD_REQUIRED")
 			return
-		}
-
-		if _, err := deps.Queries.GetAcceptedGenerationProposalIDForReportRoutes(r.Context(), reportID); err == nil {
-			respond.Error(w, http.StatusConflict, auditRecordRequiredMessage, "AUDIT_RECORD_REQUIRED")
-			return
-		} else if !errors.Is(err, sql.ErrNoRows) {
-			respond.Error(w, http.StatusInternalServerError, "Failed to delete report", "DELETE_ERROR")
-			return
-		}
-
-		err = deps.Queries.InTx(r.Context(), func(tx *db.Queries) error {
-			ctx := r.Context()
-			if err := tx.DeleteGenerationProposalsByReportForReportRoutes(ctx, reportID); err != nil {
-				return err
-			}
-			if err := tx.DeleteGenerationPlanJudgmentsByReportForReportRoutes(ctx, reportID); err != nil {
-				return err
-			}
-			if err := tx.DeleteGenerationPlanOverridesByReportForReportRoutes(ctx, reportID); err != nil {
-				return err
-			}
-			if err := tx.DeleteGenerationMessagePartsByReportForReportRoutes(ctx, reportID); err != nil {
-				return err
-			}
-			if err := tx.DeleteGenerationTurnsByReportForReportRoutes(ctx, reportID); err != nil {
-				return err
-			}
-			if err := tx.DeleteGenerationSessionsByReportForReportRoutes(ctx, reportID); err != nil {
-				return err
-			}
-			if err := tx.DeleteReportSnapshotsByReportForReportRoutes(ctx, reportID); err != nil {
-				return err
-			}
-			if err := tx.DeleteReportVariantsByReportForReportRoutes(ctx, reportID); err != nil {
-				return err
-			}
-			return tx.DeleteReportForReportRoutes(ctx, reportID)
-		})
-		if err != nil {
+		case err != nil:
 			log.Printf("DELETE /api/reports/[id] error: %v", err)
 			respond.Error(w, http.StatusInternalServerError, "Failed to delete report", "DELETE_ERROR")
 			return

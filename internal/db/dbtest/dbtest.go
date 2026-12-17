@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"testing"
 
 	"github.com/dev-zapi/weekly-reporter/internal/db"
@@ -31,8 +30,7 @@ func New(t *testing.T) *sql.DB {
 	return conn
 }
 
-// applySchema 逐条重放合并后的 schema。按 ";" 切分与 internal/db 现有测试一致：
-// schema.sql 是脚本生成的 DDL，字面量里不含分号。
+// Apply the generated SQL as a script so SQLite parses full trigger bodies.
 func applySchema(t *testing.T, conn *sql.DB) {
 	t.Helper()
 
@@ -44,13 +42,7 @@ func applySchema(t *testing.T, conn *sql.DB) {
 	if err != nil {
 		t.Fatalf("read schema.sql: %v", err)
 	}
-	for _, stmt := range strings.Split(string(raw), ";") {
-		stmt = strings.TrimSpace(stmt)
-		if stmt == "" {
-			continue
-		}
-		if _, err := conn.Exec(stmt); err != nil {
-			t.Fatalf("apply schema: %v\n%s", err, stmt)
-		}
+	if _, err := conn.Exec(string(raw)); err != nil {
+		t.Fatalf("apply schema: %v", err)
 	}
 }

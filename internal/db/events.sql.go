@@ -9,6 +9,24 @@ import (
 	"context"
 )
 
+const deleteAnnotationReferencesForEvent = `-- name: DeleteAnnotationReferencesForEvent :exec
+DELETE FROM report_annotation_references WHERE referenced_event_id = ?
+`
+
+func (q *Queries) DeleteAnnotationReferencesForEvent(ctx context.Context, referencedEventID int64) error {
+	_, err := q.db.ExecContext(ctx, deleteAnnotationReferencesForEvent, referencedEventID)
+	return err
+}
+
+const deleteAnnotationReplyReferencesForEvent = `-- name: DeleteAnnotationReplyReferencesForEvent :exec
+DELETE FROM report_annotation_reply_references WHERE referenced_event_id = ?
+`
+
+func (q *Queries) DeleteAnnotationReplyReferencesForEvent(ctx context.Context, referencedEventID int64) error {
+	_, err := q.db.ExecContext(ctx, deleteAnnotationReplyReferencesForEvent, referencedEventID)
+	return err
+}
+
 const deleteCommentReferencesForEvent = `-- name: DeleteCommentReferencesForEvent :exec
 DELETE FROM comment_references WHERE referenced_event_id = ?
 `
@@ -107,6 +125,25 @@ func (q *Queries) GetRawEvent(ctx context.Context, id int64) (GetRawEventRow, er
 		&i.IsImportant,
 	)
 	return i, err
+}
+
+const hasEventUndoReferrers = `-- name: HasEventUndoReferrers :one
+SELECT CAST((
+  EXISTS(SELECT 1 FROM event_references AS ref
+         JOIN raw_events AS citing ON citing.id = ref.event_id
+         WHERE ref.referenced_event_id = ?1 AND citing.id <> ?1)
+  OR EXISTS(SELECT 1 FROM comment_references WHERE referenced_event_id = ?1)
+  OR EXISTS(SELECT 1 FROM report_annotation_references WHERE referenced_event_id = ?1)
+  OR EXISTS(SELECT 1 FROM report_annotation_reply_references WHERE referenced_event_id = ?1)
+  OR EXISTS(SELECT 1 FROM report_event_snapshots WHERE raw_event_id = ?1)
+) AS INTEGER)
+`
+
+func (q *Queries) HasEventUndoReferrers(ctx context.Context, id int64) (int64, error) {
+	row := q.db.QueryRowContext(ctx, hasEventUndoReferrers, id)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const insertEventPlanReference = `-- name: InsertEventPlanReference :exec
@@ -223,6 +260,56 @@ func (q *Queries) ListCollectSourcesForAliases(ctx context.Context) ([]ListColle
 	return items, nil
 }
 
+const listEventChangeLinks = `-- name: ListEventChangeLinks :many
+SELECT kind, linked_id FROM (
+  SELECT 'Event references' AS kind, event_references.referenced_event_id AS linked_id
+  FROM event_references WHERE event_references.event_id = ?1
+  UNION ALL
+  SELECT 'Referring events', event_references.event_id
+  FROM event_references WHERE event_references.referenced_event_id = ?1
+  UNION ALL
+  SELECT 'Plan item references', event_plan_references.plan_item_id
+  FROM event_plan_references WHERE event_plan_references.event_id = ?1
+  UNION ALL
+  SELECT 'Referring comments', comment_references.comment_id
+  FROM comment_references WHERE comment_references.referenced_event_id = ?1
+  UNION ALL
+  SELECT 'Referring annotations', report_annotation_references.annotation_id
+  FROM report_annotation_references WHERE report_annotation_references.referenced_event_id = ?1
+  UNION ALL
+  SELECT 'Referring annotation replies', report_annotation_reply_references.reply_id
+  FROM report_annotation_reply_references WHERE report_annotation_reply_references.referenced_event_id = ?1
+) ORDER BY kind, linked_id
+`
+
+type ListEventChangeLinksRow struct {
+	Kind     string `json:"kind"`
+	LinkedID int64  `json:"linked_id"`
+}
+
+func (q *Queries) ListEventChangeLinks(ctx context.Context, id int64) ([]ListEventChangeLinksRow, error) {
+	rows, err := q.db.QueryContext(ctx, listEventChangeLinks, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListEventChangeLinksRow{}
+	for rows.Next() {
+		var i ListEventChangeLinksRow
+		if err := rows.Scan(&i.Kind, &i.LinkedID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listEventTagNames = `-- name: ListEventTagNames :many
 SELECT tag_name FROM event_tags WHERE event_id = ?
 `
@@ -252,7 +339,11 @@ func (q *Queries) ListEventTagNames(ctx context.Context, eventID int64) ([]strin
 
 const listEvents = `-- name: ListEvents :many
 SELECT id, event_time, source, content, CAST(metadata AS BLOB) AS metadata, category, created_at, updated_at, is_important,
-       (SELECT COUNT(*) FROM comment_references WHERE comment_references.referenced_event_id = raw_events.id) AS comment_referrer_count
+       (SELECT COUNT(*) FROM comment_references WHERE comment_references.referenced_event_id = raw_events.id) AS comment_referrer_count,
+       CAST(
+         (SELECT COUNT(*) FROM report_annotation_references WHERE referenced_event_id = raw_events.id) +
+         (SELECT COUNT(*) FROM report_annotation_reply_references WHERE referenced_event_id = raw_events.id)
+         AS INTEGER) AS annotation_referrer_count
 FROM raw_events
 WHERE (?1 = 0
        OR (?1 = 1
@@ -291,16 +382,17 @@ type ListEventsParams struct {
 }
 
 type ListEventsRow struct {
-	ID                   int64   `json:"id"`
-	EventTime            int64   `json:"event_time"`
-	Source               string  `json:"source"`
-	Content              string  `json:"content"`
-	Metadata             []byte  `json:"metadata"`
-	Category             *string `json:"category"`
-	CreatedAt            int64   `json:"created_at"`
-	UpdatedAt            int64   `json:"updated_at"`
-	IsImportant          *int64  `json:"is_important"`
-	CommentReferrerCount int64   `json:"comment_referrer_count"`
+	ID                      int64   `json:"id"`
+	EventTime               int64   `json:"event_time"`
+	Source                  string  `json:"source"`
+	Content                 string  `json:"content"`
+	Metadata                []byte  `json:"metadata"`
+	Category                *string `json:"category"`
+	CreatedAt               int64   `json:"created_at"`
+	UpdatedAt               int64   `json:"updated_at"`
+	IsImportant             *int64  `json:"is_important"`
+	CommentReferrerCount    int64   `json:"comment_referrer_count"`
+	AnnotationReferrerCount int64   `json:"annotation_referrer_count"`
 }
 
 // ListEvents backs GET /api/events when no tag filter is active. Every condition
@@ -355,6 +447,7 @@ func (q *Queries) ListEvents(ctx context.Context, arg ListEventsParams) ([]ListE
 			&i.UpdatedAt,
 			&i.IsImportant,
 			&i.CommentReferrerCount,
+			&i.AnnotationReferrerCount,
 		); err != nil {
 			return nil, err
 		}

@@ -494,7 +494,7 @@ func TestB5SettingsRoutesAreMounted(t *testing.T) {
 // 注册）。
 func TestB6ReportRoutesAreMounted(t *testing.T) {
 	queries := db.New(dbtest.New(t))
-	router := NewRouter(Options{Auth: auth.Options{Disabled: true}, Queries: queries})
+	router := NewRouter(Options{Auth: auth.Options{Disabled: true}, Queries: queries, LegacyReportGeneration: true})
 
 	cases := []struct {
 		method string

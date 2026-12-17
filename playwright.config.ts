@@ -43,7 +43,7 @@ export default defineConfig({
 
   webServer: {
     // cutover 后唯一实现：Go 单二进制（make build -> wr db migrate -> wr serve）。
-    command: goWebServerCommand(3100),
+    command: goWebServerCommand(3100, true),
     url: 'http://127.0.0.1:3100',
     reuseExistingServer: false,
     timeout: goWebServerTimeout(),

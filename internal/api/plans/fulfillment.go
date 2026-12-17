@@ -1,14 +1,15 @@
 package plans
 
 import (
-	"database/sql"
-	"errors"
-	"log"
+	"cmp"
+	"context"
 	"net/http"
+	"slices"
 
 	"github.com/go-chi/chi/v5"
 
 	"github.com/dev-zapi/weekly-reporter/internal/api/respond"
+	"github.com/dev-zapi/weekly-reporter/internal/db"
 )
 
 // 本文件是 GET /api/plan-items/{id}/fulfillment 的 handler，逐条对照
@@ -23,27 +24,22 @@ func fulfillmentHandler(deps Deps) http.HandlerFunc {
 			return
 		}
 
-		ctx := r.Context()
-		q := deps.Queries
-
-		if _, err := q.GetPlanItem(ctx, itemID); errors.Is(err, sql.ErrNoRows) {
-			respond.JSON(w, http.StatusNotFound, respond.ErrorBody{Error: "Plan item not found"})
-			return
-		} else if err != nil {
-			log.Printf("Error fetching fulfilling events: %v", err)
-			respond.Error(w, http.StatusInternalServerError, "Failed to fetch fulfilling events", "FETCH_ERROR")
-			return
-		}
-
-		events, err := fulfillingEvents(ctx, q, itemID)
+		result, err := Fulfillment(r.Context(), deps.Queries, itemID)
 		if err != nil {
-			log.Printf("Error fetching fulfilling events: %v", err)
-			respond.Error(w, http.StatusInternalServerError, "Failed to fetch fulfilling events", "FETCH_ERROR")
+			operationError(w, err, "Failed to fetch fulfilling events", "FETCH_ERROR")
 			return
 		}
-
 		respond.JSON(w, http.StatusOK, struct {
-			Events []fulfillingEvent `json:"events"`
-		}{Events: events})
+			Events []FulfillmentEvent `json:"events"`
+		}{Events: result})
 	}
+}
+
+func Fulfillment(ctx context.Context, q *db.Queries, itemID int64) ([]FulfillmentEvent, error) {
+	if _, err := getItem(ctx, q, itemID); err != nil {
+		return nil, err
+	}
+	events, err := fulfillingEvents(ctx, q, itemID)
+	slices.SortFunc(events, func(a, b FulfillmentEvent) int { return cmp.Compare(a.ID, b.ID) })
+	return events, err
 }

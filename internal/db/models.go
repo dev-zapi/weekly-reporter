@@ -8,6 +8,109 @@ import (
 	"encoding/json"
 )
 
+type AgentCutover struct {
+	ID               int64 `json:"id"`
+	LegacyGeneration bool  `json:"legacy_generation"`
+}
+
+type AgentFinalDirectEdit struct {
+	ID            int64  `json:"id"`
+	ProposalID    int64  `json:"proposal_id"`
+	FinalRevision int64  `json:"final_revision"`
+	Content       string `json:"content"`
+	CreatedAt     int64  `json:"created_at"`
+}
+
+type AgentFinalProposal struct {
+	ID                     int64   `json:"id"`
+	SessionID              int64   `json:"session_id"`
+	TurnID                 int64   `json:"turn_id"`
+	WritingMaterialID      int64   `json:"writing_material_id"`
+	ReportID               int64   `json:"report_id"`
+	VariantID              int64   `json:"variant_id"`
+	Audience               string  `json:"audience"`
+	SourceRevision         int64   `json:"source_revision"`
+	Content                string  `json:"content"`
+	SummaryJson            string  `json:"summary_json"`
+	Status                 string  `json:"status"`
+	CreatedAt              int64   `json:"created_at"`
+	ReviewedAt             *int64  `json:"reviewed_at"`
+	AdoptedBaselineContent *string `json:"adopted_baseline_content"`
+	AdoptionReceiptJson    *string `json:"adoption_receipt_json"`
+	AnnotationHandlingJson string  `json:"annotation_handling_json"`
+}
+
+type AgentPendingChange struct {
+	ID         int64   `json:"id"`
+	TurnID     int64   `json:"turn_id"`
+	Operation  string  `json:"operation"`
+	ParamsJson string  `json:"params_json"`
+	Reason     string  `json:"reason"`
+	SourceJson string  `json:"source_json"`
+	Target     string  `json:"target"`
+	Version    string  `json:"version"`
+	BeforeJson string  `json:"before_json"`
+	DiffJson   string  `json:"diff_json"`
+	Status     string  `json:"status"`
+	ResultJson *string `json:"result_json"`
+	CreatedAt  int64   `json:"created_at"`
+	ResolvedAt *int64  `json:"resolved_at"`
+}
+
+type AgentSession struct {
+	ID           int64  `json:"id"`
+	Title        string `json:"title"`
+	Instructions string `json:"instructions"`
+	Version      int64  `json:"version"`
+	CreatedAt    int64  `json:"created_at"`
+	UpdatedAt    int64  `json:"updated_at"`
+	Archived     bool   `json:"archived"`
+}
+
+type AgentTurn struct {
+	ID                     int64   `json:"id"`
+	SessionID              int64   `json:"session_id"`
+	Sequence               int64   `json:"sequence"`
+	ClientSubmissionID     string  `json:"client_submission_id"`
+	Message                string  `json:"message"`
+	TimeZone               string  `json:"time_zone"`
+	Status                 string  `json:"status"`
+	Protocol               string  `json:"protocol"`
+	Model                  string  `json:"model"`
+	StepsJson              string  `json:"steps_json"`
+	ErrorMessage           *string `json:"error_message"`
+	CreatedAt              int64   `json:"created_at"`
+	FinishedAt             *int64  `json:"finished_at"`
+	ExpectedSessionVersion int64   `json:"expected_session_version"`
+	ModelParametersJson    *string `json:"model_parameters_json"`
+	PageContextJson        *string `json:"page_context_json"`
+	SkillContextJson       *string `json:"skill_context_json"`
+}
+
+type AgentWriteReceipt struct {
+	ID         int64  `json:"id"`
+	TurnID     int64  `json:"turn_id"`
+	Operation  string `json:"operation"`
+	RequestKey string `json:"request_key"`
+	ResourceID int64  `json:"resource_id"`
+	ResultJson string `json:"result_json"`
+	Reason     string `json:"reason"`
+	CreatedAt  int64  `json:"created_at"`
+	Modified   bool   `json:"modified"`
+	UndoneAt   *int64 `json:"undone_at"`
+}
+
+type AgentWritingMaterial struct {
+	ID             int64  `json:"id"`
+	TurnID         int64  `json:"turn_id"`
+	ToolCallID     string `json:"tool_call_id"`
+	ReportID       int64  `json:"report_id"`
+	Audience       string `json:"audience"`
+	SourceRevision int64  `json:"source_revision"`
+	MaterialJson   string `json:"material_json"`
+	CreatedAt      int64  `json:"created_at"`
+}
+
 type AiConfig struct {
 	ID                int64            `json:"id"`
 	Protocol          string           `json:"protocol"`
@@ -18,6 +121,15 @@ type AiConfig struct {
 	ModelListCachedAt *int64           `json:"model_list_cached_at"`
 	CreatedAt         int64            `json:"created_at"`
 	UpdatedAt         int64            `json:"updated_at"`
+}
+
+type AiModelParameter struct {
+	Protocol            string   `json:"protocol"`
+	ApiUrl              string   `json:"api_url"`
+	Model               string   `json:"model"`
+	Temperature         *float64 `json:"temperature"`
+	VerifiedEffortsJson string   `json:"verified_efforts_json"`
+	EnabledEffortsJson  string   `json:"enabled_efforts_json"`
 }
 
 type AiStyle struct {
@@ -252,14 +364,53 @@ type RawEvent struct {
 }
 
 type Report struct {
-	ID              int64   `json:"id"`
-	Title           string  `json:"title"`
-	Content         string  `json:"content"`
-	WeekStart       string  `json:"week_start"`
-	WeekEnd         string  `json:"week_end"`
-	CreatedAt       int64   `json:"created_at"`
-	UpdatedAt       int64   `json:"updated_at"`
-	AiStyleOverride *string `json:"ai_style_override"`
+	ID                  int64   `json:"id"`
+	Title               string  `json:"title"`
+	Content             string  `json:"content"`
+	WeekStart           string  `json:"week_start"`
+	WeekEnd             string  `json:"week_end"`
+	CreatedAt           int64   `json:"created_at"`
+	UpdatedAt           int64   `json:"updated_at"`
+	AiStyleOverride     *string `json:"ai_style_override"`
+	LegacyFinalRevision int64   `json:"legacy_final_revision"`
+}
+
+type ReportAnnotation struct {
+	ID        int64  `json:"id"`
+	VariantID int64  `json:"variant_id"`
+	Number    int64  `json:"number"`
+	Body      string `json:"body"`
+	Anchor    string `json:"anchor"`
+	Status    string `json:"status"`
+	Revision  int64  `json:"revision"`
+	Author    string `json:"author"`
+	CreatedAt int64  `json:"created_at"`
+	UpdatedAt int64  `json:"updated_at"`
+}
+
+type ReportAnnotationCounter struct {
+	VariantID  int64 `json:"variant_id"`
+	ReportID   int64 `json:"report_id"`
+	LastNumber int64 `json:"last_number"`
+}
+
+type ReportAnnotationEntry struct {
+	ID           int64   `json:"id"`
+	AnnotationID int64   `json:"annotation_id"`
+	Kind         string  `json:"kind"`
+	Body         *string `json:"body"`
+	Author       string  `json:"author"`
+	CreatedAt    int64   `json:"created_at"`
+}
+
+type ReportAnnotationReference struct {
+	AnnotationID      int64 `json:"annotation_id"`
+	ReferencedEventID int64 `json:"referenced_event_id"`
+}
+
+type ReportAnnotationReplyReference struct {
+	ReplyID           int64 `json:"reply_id"`
+	ReferencedEventID int64 `json:"referenced_event_id"`
 }
 
 type ReportEventSnapshot struct {
@@ -293,6 +444,8 @@ type ReportVariant struct {
 	UpdatedAt                 int64            `json:"updated_at"`
 	AcceptedProposalID        *int64           `json:"accepted_proposal_id"`
 	StructureCompletenessRule *json.RawMessage `json:"structure_completeness_rule"`
+	FinalRevision             int64            `json:"final_revision"`
+	AgentProposalID           *int64           `json:"agent_proposal_id"`
 }
 
 type SentenceSnippet struct {

@@ -2,6 +2,7 @@ package collect
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -30,6 +31,8 @@ type fetchOptions struct {
 	Since    *time.Time
 	Until    *time.Time
 	SkipPull bool
+	// ApprovedLocalBranch reads explicit refs without changing the worktree.
+	ApprovedLocalBranch bool
 }
 
 // gitAdapter 对应 types.ts 的 GitAdapter。platform 字段不复制：src/lib/collect/types.ts
@@ -62,7 +65,7 @@ type localGitAdapter struct{}
 func (localGitAdapter) fetchCommits(ctx context.Context, opts fetchOptions) ([]gitCommit, error) {
 	repoPath := opts.Config.stringValue(keyOwner)
 
-	if !opts.SkipPull {
+	if !opts.ApprovedLocalBranch && !opts.SkipPull {
 		if err := pullForSync(ctx, repoPath, opts.Branch); err != nil {
 			return nil, err
 		}
@@ -75,7 +78,26 @@ func (localGitAdapter) fetchCommits(ctx context.Context, opts fetchOptions) ([]g
 	if opts.Until != nil {
 		args = append(args, "--until="+jsdate.ISOString(opts.Until.UnixMilli()))
 	}
-	if opts.Branch != "" {
+	if opts.ApprovedLocalBranch {
+		branchRef := "refs/heads/" + opts.Branch
+		args = append(args, "--end-of-options", branchRef)
+		if !opts.SkipPull {
+			fetchedRef := "refs/weekly-reporter/sync/" + rand.Text()
+			defer func() {
+				cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+				defer cancel()
+				_, _ = runGit(cleanup, repoPath, "update-ref", "-d", fetchedRef)
+			}()
+			// Fetch only the approved branch, avoiding Git's configured refmap,
+			// tags and pruning. A checkout during sync cannot redirect this write.
+			if _, err := runGit(ctx, repoPath, "fetch", "--no-tags", "--no-prune", "--no-prune-tags",
+				"--no-write-fetch-head", "--no-recurse-submodules", "--no-auto-maintenance",
+				"--refmap=", "origin", branchRef+":"+fetchedRef); err == nil {
+				args = append(args, fetchedRef)
+			}
+		}
+		args = append(args, "--")
+	} else if opts.Branch != "" {
 		args = append(args, opts.Branch)
 	}
 

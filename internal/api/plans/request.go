@@ -52,6 +52,9 @@ func truthyJSON(v any) bool {
 		return value != ""
 	case float64:
 		return value != 0 && !math.IsNaN(value)
+	case json.Number:
+		n, err := value.Float64()
+		return err == nil && n != 0
 	case []any, map[string]any:
 		return true
 	}
@@ -64,6 +67,9 @@ func truthyJSON(v any) bool {
 // unbindableJSON 的调用方映射成 route.ts 的 500 catch 分支。
 func asID(v any) (int64, bool) {
 	switch value := v.(type) {
+	case json.Number:
+		id, err := value.Int64()
+		return id, err == nil
 	case float64:
 		if math.IsNaN(value) || math.IsInf(value, 0) || value != math.Trunc(value) {
 			return 0, false

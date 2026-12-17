@@ -20,6 +20,8 @@ import {
   type PlanChildItemData,
   type PlanItemRowData,
 } from './PeriodPlanItemRow'
+import { useAgentDockPage } from '@/app/agent/dock-context'
+import { buildPlansDeepLink } from '@/lib/plan-links'
 import { PlanContextPanel } from './PlanContextPanel'
 import { WorkbenchLayout } from './WorkbenchLayout'
 import {
@@ -433,15 +435,14 @@ export function PeriodPlanManager({ initialScope = 'week', initialStart = null, 
     ? items.find((item) => item.id === selectedItem.parentItemId)?.text ?? null
     : null
 
-  const getPeriodDisplay = () => {
-    if (scope === 'week') {
-      const range = getWeekPeriodRange(currentDate)
-      return `${range.start} - ${range.end}`
-    }
-    return getMonthPeriodRange(currentDate).monthKey
-  }
+  const month = scope === 'month' ? getMonthPeriodRange(currentDate) : null
+  const period = month ?? getWeekPeriodRange(currentDate)
+  const periodDisplay = month?.monthKey ?? `${period.start} - ${period.end}`
+  const dockItemId = loading ? undefined : selectedItem?.id
+  useAgentDockPage({
+    page: 'plans', scope, startDate: period.start, endDate: period.end, itemId: dockItemId,
+  }, buildPlansDeepLink(scope, period.start, dockItemId))
 
-  const periodDisplay = getPeriodDisplay()
   const followThroughReady = totalCount > 0 && completedCount === totalCount
 
   return (

@@ -35,4 +35,5 @@ func main() {
 func usage() {
 	fmt.Fprintln(os.Stderr, "usage: wr serve")
 	fmt.Fprintln(os.Stderr, "       wr db migrate")
+	fmt.Fprintln(os.Stderr, "       wr db agent-cutover status|rollback|resume")
 }

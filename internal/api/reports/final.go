@@ -2,23 +2,21 @@ package reports
 
 import (
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"log"
 	"math"
 	"net/http"
 
+	"github.com/go-chi/chi/v5"
+
 	"github.com/dev-zapi/weekly-reporter/internal/api/jsjson"
 	"github.com/dev-zapi/weekly-reporter/internal/api/respond"
-	"github.com/dev-zapi/weekly-reporter/internal/db"
+	"github.com/dev-zapi/weekly-reporter/internal/reportannotations"
 	reportlib "github.com/dev-zapi/weekly-reporter/internal/reports"
 )
 
 // 本文件复刻 PUT /api/reports/{id}/final：直接把用户手写的终版写进变体（不经过
 // 生成会话）。ADR-0021 之后这仍是「直接编辑终版」的唯一入口。
-
-// directFinalEditMessage 是接受过提案后再次直接编辑时写进会话基线的说明。
-const directFinalEditMessage = "会话基线后的用户编辑。"
 
 func saveFinalHandler(deps Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -107,178 +105,113 @@ func saveFinalHandler(deps Deps) http.HandlerFunc {
 			aiStyleKey = &key
 		}
 
-		existing, err := findVariant(r, deps, reportID, variant)
-		if err != nil {
-			log.Printf("PUT /api/reports/[id]/final error: %v", err)
-			saveFinalFailure(w, err)
-			return
+		var expectedSourceRevision *int64
+		if value := object["sourceRevision"]; value != nil {
+			revision, ok := nonnegativeRevision(value)
+			if !ok {
+				// Preserve SOURCE_REVISION_CONFLICT for an invalid source revision.
+				revision = -1
+			}
+			expectedSourceRevision = &revision
 		}
-
-		trimmed := trimJS(content)
-		now := nowUnix()
-
-		// 个人版没有变体行时走「legacy 报告」分支：只改 reports.content。
-		if existing == nil && variant == "personal" {
-			_, err := deps.Queries.GetReportForReportRoutes(r.Context(), reportID)
-			if errors.Is(err, sql.ErrNoRows) {
-				respond.Error(w, http.StatusNotFound, "Report not found", "NOT_FOUND")
+		var expectedFinalRevision *int64
+		if value := object["expectedFinalRevision"]; value != nil {
+			revision, ok := nonnegativeRevision(value)
+			if !ok {
+				respond.Error(w, http.StatusBadRequest, "expectedFinalRevision must be a nonnegative integer", "INVALID_INPUT")
 				return
 			}
-			if err != nil {
-				log.Printf("PUT /api/reports/[id]/final error: %v", err)
-				saveFinalFailure(w, err)
-				return
-			}
-			updated, err := deps.Queries.UpdateReportContentForReportRoutes(r.Context(), db.UpdateReportContentForReportRoutesParams{
-				Content:   trimmed,
-				UpdatedAt: now,
-				ID:        reportID,
-			})
-			if err != nil {
-				log.Printf("PUT /api/reports/[id]/final error: %v", err)
-				saveFinalFailure(w, err)
-				return
-			}
-			respond.JSON(w, http.StatusOK, reportlib.ReportToJSON(updated))
-			return
-		}
-		if existing == nil {
-			respond.Error(w, http.StatusNotFound, "Report variant not found", "VARIANT_NOT_FOUND")
-			return
+			expectedFinalRevision = &revision
 		}
 
-		// `body.sourceRevision != null`：只有显式给了非 null 值才校验版本。
-		if value, present := object["sourceRevision"]; present && value != nil {
-			revision, isInteger := jsInteger(value)
-			if !isInteger || revision != float64(existing.SourceRevision) {
-				respond.Error(w, http.StatusConflict, "The source draft has changed. Regenerate the final version from the latest draft.", "SOURCE_REVISION_CONFLICT")
-				return
-			}
-		}
-
-		params := db.UpdateReportVariantFinalForReportRoutesParams{
-			FinalContent: &trimmed,
-			UpdatedAt:    now,
-			ID:           existing.ID,
-		}
-		if templateSnapshot != nil {
-			id := templateSnapshot.ID
-			name := templateSnapshot.Name
-			text := templateSnapshot.Content
-			params.TemplateID = &id
-			params.TemplateName = &name
-			params.TemplateContent = &text
-		}
-		params.AiStyle = aiStyleKey
-
-		var result *reportlib.VariantJSON
-		err = deps.Queries.InTx(r.Context(), func(tx *db.Queries) error {
-			if err := tx.UpdateReportVariantFinalForReportRoutes(r.Context(), params); err != nil {
-				return err
-			}
-			if variant == "personal" {
-				if _, err := tx.UpdateReportContentForReportRoutes(r.Context(), db.UpdateReportContentForReportRoutesParams{
-					Content:   trimmed,
-					UpdatedAt: now,
-					ID:        reportID,
-				}); err != nil {
-					return err
-				}
-			}
-			if existing.AcceptedProposalID != nil {
-				if err := recordDirectEditAfterAcceptedProposal(r, tx, reportID, existing, trimmed, variant, now); err != nil {
-					return err
-				}
-			}
-
-			variantRow, err := reportlib.GetReportVariant(r.Context(), tx, reportID, variant)
-			if err != nil {
-				return err
-			}
-			result = variantRow
-			return nil
+		result, err := reportlib.SaveFinal(r.Context(), deps.Queries, reportlib.SaveFinalInput{
+			ReportID:               reportID,
+			Audience:               variant,
+			Content:                trimJS(content),
+			ExpectedSourceRevision: expectedSourceRevision,
+			ExpectedFinalRevision:  expectedFinalRevision,
+			Template:               templateSnapshot,
+			AIStyleKey:             aiStyleKey,
+			UpdatedAt:              nowUnix(),
 		})
-		if err != nil {
+		if writeFinalScopeError(w, err) {
+			return
+		}
+		switch {
+		case err != nil:
 			log.Printf("PUT /api/reports/[id]/final error: %v", err)
 			saveFinalFailure(w, err)
-			return
+		case result.LegacyReport != nil:
+			respond.JSON(w, http.StatusOK, struct {
+				reportlib.ReportJSON
+				FinalRevision    int64                    `json:"finalRevision"`
+				AnnotationImpact reportannotations.Impact `json:"annotationImpact"`
+			}{*result.LegacyReport, result.LegacyReport.LegacyFinalRevision, result.AnnotationImpact})
+		default:
+			respond.JSON(w, http.StatusOK, struct {
+				*reportlib.VariantJSON
+				AnnotationImpact reportannotations.Impact `json:"annotationImpact"`
+			}{result.Variant, result.AnnotationImpact})
 		}
-		if result == nil {
-			// `updated` 为 null 只可能发生在变体行被并发删除时；route.ts 会把 null
-			// 直接写进响应体。
-			respond.JSON(w, http.StatusOK, json.RawMessage("null"))
-			return
-		}
-		respond.JSON(w, http.StatusOK, *result)
 	}
 }
 
-// recordDirectEditAfterAcceptedProposal 复刻 route.ts 里「接受过提案后再次直接编辑」
-// 的审计副作用：追加一条 application 文本 part，并把会话基线更新为新终版。
-// 计划相关记录（ADR-0021 已废弃）一律不动。
-func recordDirectEditAfterAcceptedProposal(
-	r *http.Request,
-	tx *db.Queries,
-	reportID int64,
-	existing *reportlib.VariantJSON,
-	finalContent string,
-	variant string,
-	now int64,
-) error {
-	proposals, err := tx.ListGenerationProposalsForReportRoutes(r.Context(), db.ListGenerationProposalsForReportRoutesParams{
-		IDFilter:      int64(1),
-		ID:            *existing.AcceptedProposalID,
-		SessionFilter: int64(0),
-	})
-	if err != nil {
-		return err
+func previewFinalImpactHandler(deps Deps) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		reportID, ok := annotationReportID(w, r)
+		if !ok {
+			return
+		}
+		var request struct {
+			Content               string `json:"content"`
+			SourceRevision        *int64 `json:"sourceRevision"`
+			ExpectedFinalRevision *int64 `json:"expectedFinalRevision"`
+		}
+		if !decodeAnnotationBody(w, r, &request) {
+			return
+		}
+		variant := chi.URLParam(r, "variant")
+		content := trimJS(request.Content)
+		if content == "" || (variant != "personal" && variant != "leadership") {
+			respond.Error(w, http.StatusBadRequest, "Final content and audience variant are required", "INVALID_INPUT")
+			return
+		}
+		for _, revision := range []*int64{request.SourceRevision, request.ExpectedFinalRevision} {
+			if revision != nil && (*revision < 0 || *revision > 1<<53-1) {
+				respond.Error(w, http.StatusBadRequest, "Revisions must be nonnegative integers", "INVALID_INPUT")
+				return
+			}
+		}
+		result, err := reportlib.PreviewFinalImpact(r.Context(), deps.Queries, reportlib.SaveFinalInput{
+			ReportID: reportID, Audience: variant, Content: content,
+			ExpectedSourceRevision: request.SourceRevision, ExpectedFinalRevision: request.ExpectedFinalRevision,
+		})
+		if !writeFinalScopeError(w, err) {
+			writeAnnotationResponse(w, http.StatusOK, result, err)
+		}
 	}
-	if len(proposals) == 0 {
-		return nil
-	}
-	session, err := tx.GetGenerationSessionForReportRoutes(r.Context(), db.GetGenerationSessionForReportRoutesParams{
-		ID:       proposals[0].SessionID,
-		ReportID: reportID,
-	})
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-
-	sequence := int64(0)
-	latest, err := tx.GetLatestGenerationMessageSequenceForReportRoutes(r.Context(), session.ID)
-	if err == nil {
-		sequence = latest
-	} else if !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
-
-	data := `{"event":"direct-final-edit","variant":"` + variant + `"}`
-	if err := tx.InsertGenerationMessagePartForReportRoutes(r.Context(), db.InsertGenerationMessagePartForReportRoutesParams{
-		SessionID: session.ID,
-		TurnID:    nil,
-		Sequence:  sequence + 1,
-		Role:      "application",
-		PartType:  "text",
-		Content:   pointerTo(directFinalEditMessage),
-		Data:      &data,
-		CreatedAt: now,
-	}); err != nil {
-		return err
-	}
-
-	return tx.UpdateGenerationSessionBaselineForReportRoutes(r.Context(), db.UpdateGenerationSessionBaselineForReportRoutesParams{
-		BaselineFinalContent: &finalContent,
-		UpdatedAt:            now,
-		ID:                   session.ID,
-	})
 }
 
-// findVariant 是 `db.query.reportVariants.findFirst({where: and(reportId, variant)})`。
-func findVariant(r *http.Request, deps Deps, reportID int64, variant string) (*reportlib.VariantJSON, error) {
-	return reportlib.GetReportVariant(r.Context(), deps.Queries, reportID, variant)
+func writeFinalScopeError(w http.ResponseWriter, err error) bool {
+	switch {
+	case errors.Is(err, reportlib.ErrReportNotFound):
+		respond.Error(w, http.StatusNotFound, "Report not found", "NOT_FOUND")
+	case errors.Is(err, reportlib.ErrVariantNotFound):
+		respond.Error(w, http.StatusNotFound, "Report variant not found", "VARIANT_NOT_FOUND")
+	case errors.Is(err, reportlib.ErrSourceRevisionConflict):
+		respond.Error(w, http.StatusConflict, "The source draft has changed. Regenerate the final version from the latest draft.", "SOURCE_REVISION_CONFLICT")
+	case errors.Is(err, reportlib.ErrFinalRevisionConflict):
+		respond.Error(w, http.StatusConflict, "The final version has changed. Reload and review it before saving.", "FINAL_REVISION_CONFLICT")
+	default:
+		return false
+	}
+	return true
+}
+
+// Revisions travel as JSON numbers and must round-trip through JavaScript.
+func nonnegativeRevision(value any) (int64, bool) {
+	number, ok := jsInteger(value)
+	return int64(number), ok && number >= 0 && number <= 1<<53-1
 }
 
 // saveFinalFailure 复刻 route.ts 的 catch：500 + SAVE_FINAL_ERROR + details。
@@ -303,5 +236,3 @@ func jsInteger(value any) (float64, bool) {
 	}
 	return number, true
 }
-
-func pointerTo(value string) *string { return &value }

@@ -3,7 +3,7 @@ name: weekly-reporter
 description: >-
   Unified Node.js client (wrp) for the weekly-reporter app: manage collect sources (采集源),
   timeline events (时间线事件) and tags (标签), period plans (周计划/计划条目/评论), report templates
-  (周报模板) and weekly reports (周报/原稿/终版), plus interactive init (PAT 配置). Use for any read
+  (周报模板), weekly reports (周报/原稿/终版) and annotations (周报批注), plus interactive init (PAT 配置). Use for any read
   or change of these entities — 列表/查询/创建/修改/删除/顺延/启用禁用/同步 — even when the user
   doesn't name them.
 ---
@@ -44,7 +44,9 @@ stdout carries only data (or a write verb's feedback), stderr only errors.
   found no source — a clean "not onboarded" signal, branch on it without parsing output.
 - **Feedback** (stdout, write verbs): `✓ <entity> <past-tense>: <identity>`, e.g.
   `✓ event created: #6991`. `sources sync` also prints its per-source/per-branch
-  summary lines. This is the one surviving human-styled format.
+  summary lines. Annotation writes and versioned `reports save-final` print the
+  server's compact JSON receipt on the next line. Keep that receipt when reporting
+  what changed.
 - **Read verbs** (stdout): the API response body **verbatim** as one line of compact
   JSON — `JSON.stringify(body)`. There is no wrapper, no field curation, no renaming:
   every field arrives, including fields the API adds later. `JSON.parse` that one line
@@ -70,6 +72,7 @@ stdout carries only data (or a write verb's feedback), stderr only errors.
   `NOT EXECUTED — re-run with --confirm`. Destructive verbs (tag rename/remove, source,
   template and report delete) **print the plan and exit `1` without `--confirm`** — show
   the plan to the user, get approval, then re-run the same command with `--confirm`.
+  Both annotation deletion commands also require `--expected-revision` from the approved plan.
 
 ## Modules
 
@@ -87,3 +90,4 @@ that the commands assume.
 | Period plans (周计划/月度计划), plan items (计划条目), defer/顺延, item comments (计划项评论) | `references/plans.md` | list/add/update/defer/delete items; chain-aggregated comments |
 | Report templates and AI styles | `references/templates.md` | 周报模板: list/show/create/clone/update/delete (official read-only, clone to edit), the two-ID trap, snapshot independence; AI 风格: `styles list` / `styles show <key>` |
 | Weekly reports (周报/原稿/终版) | `references/reports.md` | list/search, show, preview a range, create, regenerate-source, save-final, delete |
+| Weekly report annotations (周报批注) | `references/annotations.md` | list, show, add, reply, resolve, reopen, re-anchor, delete-reply, delete, preview-impact. All require an explicit audience. For final revisions with approved annotation handling, follow Flow C in `writing-weekly-report`. |

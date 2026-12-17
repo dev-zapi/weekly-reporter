@@ -5,7 +5,6 @@ export interface StyleFormData {
   key: string
   label: string
   systemPrompt: string
-  temperature: number
   detailLevel: string
   resultOriented: string
   isDefault: boolean
@@ -23,7 +22,6 @@ const draftSchema = z.object({
     key: z.string().max(50),
     label: z.string().max(50),
     systemPrompt: z.string().max(5000),
-    temperature: z.number().min(0).max(2),
     detailLevel: z.string(),
     resultOriented: z.string(),
     isDefault: z.boolean(),
@@ -39,7 +37,6 @@ export function emptyStyleForm(key = ''): StyleFormData {
     key,
     label: '',
     systemPrompt: '',
-    temperature: 0.3,
     detailLevel: 'medium',
     resultOriented: 'medium',
     isDefault: false,
@@ -51,7 +48,6 @@ export function formForAIStyle(style: AIStyleRow): StyleFormData {
     key: style.key,
     label: style.label,
     systemPrompt: style.systemPrompt,
-    temperature: Number.parseFloat(style.temperature),
     detailLevel: style.detailLevel ?? 'medium',
     resultOriented: style.resultOriented ?? 'medium',
     isDefault: style.isDefault,

@@ -9,18 +9,6 @@ import (
 	"context"
 )
 
-const countAIStylesForAI = `-- name: CountAIStylesForAI :one
-SELECT count(*)
-FROM ai_styles
-`
-
-func (q *Queries) CountAIStylesForAI(ctx context.Context) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countAIStylesForAI)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
 const getAIConfigForAI = `-- name: GetAIConfigForAI :one
 
 SELECT id, protocol, api_url, api_key, model
@@ -119,37 +107,4 @@ func (q *Queries) GetTemplateAIStyleForAI(ctx context.Context, id int64) (string
 	var ai_style string
 	err := row.Scan(&ai_style)
 	return ai_style, err
-}
-
-const insertAIStyleForAI = `-- name: InsertAIStyleForAI :exec
-INSERT INTO ai_styles (key, label, system_prompt, temperature, detail_level, result_oriented, is_default, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-ON CONFLICT (key) DO NOTHING
-`
-
-type InsertAIStyleForAIParams struct {
-	Key            string  `json:"key"`
-	Label          string  `json:"label"`
-	SystemPrompt   string  `json:"system_prompt"`
-	Temperature    string  `json:"temperature"`
-	DetailLevel    *string `json:"detail_level"`
-	ResultOriented *string `json:"result_oriented"`
-	IsDefault      int64   `json:"is_default"`
-	CreatedAt      int64   `json:"created_at"`
-	UpdatedAt      int64   `json:"updated_at"`
-}
-
-func (q *Queries) InsertAIStyleForAI(ctx context.Context, arg InsertAIStyleForAIParams) error {
-	_, err := q.db.ExecContext(ctx, insertAIStyleForAI,
-		arg.Key,
-		arg.Label,
-		arg.SystemPrompt,
-		arg.Temperature,
-		arg.DetailLevel,
-		arg.ResultOriented,
-		arg.IsDefault,
-		arg.CreatedAt,
-		arg.UpdatedAt,
-	)
-	return err
 }

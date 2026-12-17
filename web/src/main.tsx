@@ -22,6 +22,8 @@ import { SyncAllSourcesProvider } from '@/components/SyncAllSources'
 import { AuthGate } from '@/components/AuthGate'
 import LoginPage from '@/app/login/page'
 import TimelinePage from '@/app/page'
+import { legacyReportGeneration } from './report-generation-mode'
+import AgentWorkspace from '@/app/agent/page'
 import NewReportPage from '@/app/new/page'
 import EditReportPage from '@/app/edit/[id]/page'
 import PlansPage from '@/app/plans/page'
@@ -67,7 +69,7 @@ function AppLayout({ authEnabled }: { authEnabled: boolean }) {
       <ThemeProvider>
         <SyncAllSourcesProvider>
           <AppShell>
-            <Outlet />
+            {legacyReportGeneration ? <Outlet /> : <AgentWorkspace><Outlet /></AgentWorkspace>}
           </AppShell>
         </SyncAllSourcesProvider>
       </ThemeProvider>
@@ -81,6 +83,7 @@ function Root({ authEnabled }: { authEnabled: boolean }) {
       element: <AppLayout authEnabled={authEnabled} />,
       children: [
         { path: '/', element: <TimelinePage /> },
+        ...(legacyReportGeneration ? [] : [{ path: '/agent/:sessionId?', element: <></> }]),
         { path: '/new', element: <NewReportPage /> },
         { path: '/edit/:id', element: <EditReportPage /> },
         { path: '/plans', element: <PlansPage /> },

@@ -1090,6 +1090,16 @@
   overflow-wrap: anywhere;
 }
 
+.proposalDocument [data-proposal-anchor="selected"] {
+  outline: 2px solid var(--primary);
+  outline-offset: 3px;
+  border-radius: 0.2rem;
+}
+
+.proposalDocument ::highlight(proposal-annotation) {
+  background-color: color-mix(in srgb, var(--primary) 35%, transparent);
+}
+
 .proposalDocument > :first-child {
   margin-top: 0;
 }

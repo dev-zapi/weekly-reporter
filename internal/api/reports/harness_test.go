@@ -37,6 +37,7 @@ func newHarnessWithOptions(t *testing.T, opts api.Options) *harness {
 
 	opts.Auth = auth.Options{Disabled: true}
 	opts.Queries = conn
+	opts.LegacyReportGeneration = true
 	router := api.NewRouter(opts)
 
 	return &harness{t: t, router: router, sqlDB: sqlDB, conn: conn}

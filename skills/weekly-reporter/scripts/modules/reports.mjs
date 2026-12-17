@@ -17,15 +17,12 @@
 // untouched. `preview` is a read verb: it computes a snapshot and creates
 // nothing, so its drafts are always complete - there is no `--full`.
 
-import { readFile } from 'node:fs/promises'
-
-import { api } from '../lib/api.mjs'
+import { api, json } from '../lib/api.mjs'
 import { requireArg, requireFlag } from '../lib/args.mjs'
 import { fail, failResponse } from '../lib/errors.mjs'
 import { emitJson, feedback, preview as previewPlan } from '../lib/output.mjs'
+import { finalInput, hasFinalImpact, requireReportId, requireVariant } from '../lib/report-input.mjs'
 import { naiveInstantWithOffset } from '../lib/time.mjs'
-
-const VARIANTS = ['leadership', 'personal']
 
 // `draft` is the name in the help text; `source` is the name the ported scripts
 // used, kept as an alias so both spellings work. `both` (the default) prints the
@@ -73,27 +70,6 @@ function wireDate(dateString) {
     fail(`${dateString} is not a calendar date`, '', 'pass a real date such as 2026-01-05')
   }
   return wire
-}
-
-/**
- * A report id from a positional argument, or one error envelope. Strict digits:
- * a leading `#` is tolerated for callers holding the old list-line token, but
- * the retired script's `parseInt` tolerated suffixes such as `12abc`; wrp does
- * not.
- */
-function requireReportId(raw) {
-  const token = String(raw ?? '').replace(/^#/, '')
-  if (!/^\d+$/.test(token)) {
-    fail('a numeric report id is required', `got '${raw ?? ''}'`, 'find the id with wrp reports list')
-  }
-  return Number(token)
-}
-
-function requireVariant(raw) {
-  if (!VARIANTS.includes(raw)) {
-    fail(`--variant must be leadership or personal`, `got '${raw ?? ''}'`, 'pass --variant leadership or --variant personal')
-  }
-  return raw
 }
 
 /** A variant with the named fields removed, preserving the remaining key order. */
@@ -330,56 +306,35 @@ export async function saveFinal({ flags, positional }) {
     ),
   )
   const variant = requireVariant(requireFlag(flags, 'variant', 'report variant', 'wrp reports save-final <id> --variant leadership'))
-  if ((flags.content == null) === (flags.file == null)) {
-    fail(
-      'provide exactly one of --content or --file',
-      flags.content == null ? 'neither was given' : 'both were given',
-      'final bodies are multi-line markdown — --file is the reliable path',
-    )
-  }
-
-  let content = flags.content
-  if (flags.file != null) {
-    try {
-      content = await readFile(flags.file, 'utf8')
-    } catch (error) {
-      fail('cannot read --file', `${flags.file}: ${error.message}`, 'check the path, then retry')
-    }
-  }
-  if (!content || !content.trim()) {
-    fail('final content cannot be empty', '', 'write the final first, then pass it with --file')
-  }
-
-  const payload = { variant, content }
-  if (flags.sourceRevision != null) {
-    const revision = Number.parseInt(flags.sourceRevision, 10)
-    if (!Number.isInteger(revision)) {
-      fail('--source-revision must be an integer', `got '${flags.sourceRevision}'`, 'read it from wrp reports show <id> --part meta')
-    }
-    payload.sourceRevision = revision
-  }
+  const payload = { variant, ...await finalInput(flags) }
   if (flags.templateId != null) payload.templateId = flags.templateId
   if (flags.aiStyleKey != null) payload.aiStyleKey = flags.aiStyleKey
 
-  const { status, body } = await api(`/api/reports/${reportId}/final`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  })
-  if (status === 409) {
-    failResponse(
-      status,
-      body,
-      `re-read with wrp reports show ${reportId} --part meta (revision field), then rebuild the final from the current draft`,
+  const readBack = `re-read with wrp reports show ${reportId} --part meta --variant ${variant}`
+  const { status, body } = await api(
+    `/api/reports/${reportId}/final`, json('PUT', payload),
+    `re-read with wrp reports show ${reportId} --variant ${variant} before retrying`,
+  )
+  if (status === 409) failResponse(status, body, `${readBack}, then preview changes and review again`)
+  if (status !== 200) failResponse(status, body, `${readBack} before retrying`)
+
+  const hasReceipt = hasFinalImpact(body) && typeof (body.finalContent ?? body.content) === 'string'
+  if (payload.expectedFinalRevision != null &&
+      (!hasReceipt || body.finalRevision !== payload.expectedFinalRevision + 1)) {
+    fail(
+      'final save receipt unavailable',
+      '',
+      `re-read with wrp reports show ${reportId} --variant ${variant} before retrying`,
+      { status, code: 'RECEIPT_UNAVAILABLE' },
     )
   }
-  if (status !== 200) failResponse(status, body, `re-read with wrp reports show ${reportId} --part meta`)
 
   feedback(
     'final',
     'saved',
-    `#${reportId} (${variant}) — ${content.trim().length} chars, status ${body?.finalStatus ?? 'current'}`,
+    `#${reportId} (${variant}) — ${payload.content.trim().length} chars, status ${body?.finalStatus ?? 'current'}`,
   )
+  if (hasReceipt) emitJson(body)
 }
 
 // ---------------------------------------------------------------------------

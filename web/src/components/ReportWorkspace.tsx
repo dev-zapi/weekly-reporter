@@ -1,8 +1,7 @@
 import { apiFetch, traceSuffix } from '@/lib/api-client'
 
-import { useEffect, useMemo, useState } from 'react'
-import { useNavigate } from 'react-router'
-import { Link } from 'react-router'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Link, useNavigate, useSearchParams } from 'react-router'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import {
@@ -20,12 +19,18 @@ import {
   User,
 } from 'lucide-react'
 import { toast } from 'sonner'
-import { MilkdownEditor } from '@/components/editor/MilkdownEditor'
+import { MilkdownEditor, type MilkdownEditorHandle } from '@/components/editor/MilkdownEditor'
 import { GenerationWorkspace } from '@/components/GenerationWorkspace'
+import { AgentProposalReview, FinalSources, LegacyFinalReview, type ReportVariantWithProposal } from '@/components/report/AgentProposalReview'
 import { ReportReviewGate } from '@/components/report/ReportReviewGate'
+import { AnnotatedFinal } from '@/components/report/annotations/AnnotatedFinal'
+import { AnnotationImpactPreview, useAnnotationImpactPreview } from '@/components/report/annotations/AnnotationImpactPreview'
+import type { AnnotationImpact } from '@/components/report/annotations/impact'
+import { useAgentDockPage } from '@/app/agent/dock-context'
 import { WorkbenchLayout } from '@/components/WorkbenchLayout'
 import type { AudienceVariant, FinalStatus, Report, ReportVariant } from '@/lib/db/schema'
 import { EMPTY_SOURCE_DRAFT } from '@/lib/reports/source-draft'
+import { legacyReportGeneration } from '../report-generation-mode'
 import { formatSystemDate } from '@/lib/time-format'
 import styles from '@/components/report/report-workspace.module.css'
 
@@ -42,7 +47,7 @@ interface StyleOption {
 }
 
 interface ReportBundle extends Report {
-  variants: ReportVariant[]
+  variants: ReportVariantWithProposal[]
   snapshots: unknown[]
 }
 
@@ -57,6 +62,7 @@ function normalizeBundle(data: Partial<ReportBundle> & { id: number; content?: s
     sourceDraft: EMPTY_SOURCE_DRAFT,
     finalContent: data.content ?? null,
     finalStatus: data.content ? 'current' : 'none',
+    finalRevision: data.content ? 1 : 0,
     templateId: null,
     templateName: null,
     templateContent: null,
@@ -105,16 +111,31 @@ export function ReportWorkspace({
   initialAudience?: AudienceVariant
 }) {
   const navigate = useNavigate()
+  const [searchParams, setSearchParams] = useSearchParams()
+  const audienceParam = searchParams.get('audience')
+  const proposalId = positiveQueryID(searchParams.get('proposalId'))
+  const proposalSessionId = positiveQueryID(searchParams.get('proposalSessionId'))
+  const legacyProposalId = positiveQueryID(searchParams.get('legacyProposalId'))
+  const reviewingProposal = !legacyReportGeneration && Boolean(proposalId && proposalSessionId)
+  const reviewOpen = Boolean(reviewingProposal || legacyProposalId)
+  const annotationParam = searchParams.get('annotation')
+  const citedAnnotation = annotationParam && /^A[1-9]\d*$/.test(annotationParam) ? annotationParam : undefined
+  const replyParam = searchParams.get('reply')
+  const citedReply = replyParam && /^[1-9]\d*$/.test(replyParam) ? replyParam : undefined
+  const requestedAudience = isAudienceVariant(audienceParam) ? audienceParam : initialAudience
   const [bundle, setBundle] = useState<ReportBundle | null>(null)
   const [templates, setTemplates] = useState<TemplateOption[]>([])
   const [styleOptions, setStyles] = useState<StyleOption[]>([])
-  const [variant, setVariant] = useState<AudienceVariant>(initialAudience ?? 'personal')
+  const [variant, setVariant] = useState<AudienceVariant>(requestedAudience ?? 'personal')
   const [content, setContent] = useState('')
+  const editorRef = useRef<MilkdownEditorHandle>(null)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState<string | null>(null)
   const [editorKey, setEditorKey] = useState(0)
-  const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>(editable ? 'ai' : 'content')
+  const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>(legacyReportGeneration && editable && !citedAnnotation && !reviewOpen ? 'ai' : 'content')
   const [pane, setPane] = useState<ContentPane>('final')
+  const [saveConflict, setSaveConflict] = useState<string | null>(null)
+  const [impactReceipt, setImpactReceipt] = useState<{ audience: AudienceVariant; revision: number; impact: AnnotationImpact } | null>(null)
 
   const currentVariant = useMemo(
     () => bundle?.variants.find((item) => item.variant === variant) ?? null,
@@ -124,6 +145,19 @@ export function ReportWorkspace({
   const hasSource = Boolean(currentVariant?.sourceDraft)
   const finalStatus: FinalStatus = currentVariant?.finalStatus ?? 'none'
   const sourceRevision = currentVariant?.sourceRevision ?? 0
+  const impactPreview = useAnnotationImpactPreview({
+    path: `/api/reports/${reportId}/variants/${variant}/annotations`,
+    content,
+    finalContent: currentVariant?.finalContent ?? '',
+    sourceRevision,
+    finalRevision: currentVariant?.finalRevision ?? 0,
+    enabled: pane === 'edit' && editable && hasFinal && bundle?.id === reportId,
+  })
+  const visibleReport = bundle?.id === reportId ? bundle : undefined
+  useAgentDockPage({
+    page: 'reports', reportId, audience: requestedAudience ?? (visibleReport ? variant : undefined),
+    startDate: visibleReport?.weekStart, endDate: visibleReport?.weekEnd,
+  }, undefined, Number.isSafeInteger(reportId) && reportId > 0)
 
   useEffect(() => {
     let cancelled = false
@@ -131,18 +165,18 @@ export function ReportWorkspace({
       try {
         const [reportResponse, templateResponse, styleResponse] = await Promise.all([
           apiFetch(`/api/reports/${reportId}`),
-          apiFetch('/api/templates'),
-          apiFetch('/api/prompts/styles'),
+          legacyReportGeneration ? apiFetch('/api/templates') : undefined,
+          legacyReportGeneration ? apiFetch('/api/prompts/styles') : undefined,
         ])
         if (!reportResponse.ok) throw new Error('Report not found' + traceSuffix(reportResponse))
         const reportData = await reportResponse.json()
-        const templateData = await templateResponse.json()
-        const styleData = await styleResponse.json()
+        const templateData = await templateResponse?.json()
+        const styleData = await styleResponse?.json()
         if (cancelled) return
 
         const allTemplates = [
-          ...(templateData.official ?? []),
-          ...(templateData.user ?? []).map((item: { id: number; name: string; content: string; aiStyle?: string }) => ({
+          ...(templateData?.official ?? []),
+          ...(templateData?.user ?? []).map((item: { id: number; name: string; content: string; aiStyle?: string }) => ({
             ...item,
             id: `user-${item.id}`,
           })),
@@ -151,17 +185,16 @@ export function ReportWorkspace({
         // The library carries its selected audience in the URL. Honor it
         // exactly: a requested variant that is absent must surface as missing,
         // never be replaced by the other audience's content.
-        const requestedAudience = isAudienceVariant(initialAudience)
-          ? initialAudience
-          : normalized.variants.find((item) => item.variant === 'personal')?.variant
-            ?? normalized.variants[0]?.variant
-            ?? 'personal'
-        const initialVariant = normalized.variants.find((item) => item.variant === requestedAudience) ?? null
+        const selectedAudience = requestedAudience
+          ?? normalized.variants.find((item) => item.variant === 'personal')?.variant
+          ?? normalized.variants[0]?.variant
+          ?? 'personal'
+        const initialVariant = normalized.variants.find((item) => item.variant === selectedAudience) ?? null
         setBundle(normalized)
-        setVariant(requestedAudience)
+        setVariant(selectedAudience)
         setContent(initialVariant?.finalContent ?? initialVariant?.sourceDraft ?? '')
         setTemplates(allTemplates)
-        setStyles((styleData.styles ?? []).map((item: { key: string; label: string }) => ({ key: item.key, label: item.label })))
+        setStyles((styleData?.styles ?? []).map((item: { key: string; label: string }) => ({ key: item.key, label: item.label })))
       } catch (error) {
         toast.error(error instanceof Error ? error.message : 'Failed to load report')
       } finally {
@@ -170,18 +203,32 @@ export function ReportWorkspace({
     }
     void load()
     return () => { cancelled = true }
-  }, [reportId, initialAudience])
+  }, [reportId, requestedAudience])
 
   function selectVariant(nextVariant: AudienceVariant) {
+    if (busy !== null) return
     const next = bundle?.variants.find((item) => item.variant === nextVariant)
     if (!next) return
     setVariant(nextVariant)
+    setSearchParams((current) => {
+      const nextParams = new URLSearchParams(current)
+      nextParams.set('audience', nextVariant)
+      nextParams.delete('proposalId')
+      nextParams.delete('proposalSessionId')
+      nextParams.delete('legacyProposalId')
+      nextParams.delete('annotation')
+      nextParams.delete('reply')
+      return nextParams
+    }, { replace: true })
+    setSaveConflict(null)
     setContent(next.finalContent ?? next.sourceDraft ?? '')
     setEditorKey((key) => key + 1)
     setPane('final')
   }
 
-  function acceptGeneratedVariant(updated: ReportVariant) {
+  function acceptGeneratedVariant(updated: ReportVariantWithProposal, impact?: AnnotationImpact) {
+    setSaveConflict(null)
+    setImpactReceipt(impact ? { audience: updated.variant, revision: updated.finalRevision, impact } : null)
     setBundle((current) => current ? {
       ...current,
       variants: current.variants.map((item) => item.id === updated.id ? updated : item),
@@ -191,8 +238,21 @@ export function ReportWorkspace({
     setPane('final')
   }
 
+  async function reloadFinalForReview(draft: string, code: string) {
+    const latest = await apiFetch(`/api/reports/${reportId}`)
+    if (!latest.ok) throw new Error('The report changed. Could not load the latest version.' + traceSuffix(latest))
+    setBundle(normalizeBundle(await latest.json()))
+    setContent(editorRef.current?.readMarkdown() ?? draft)
+    setSaveConflict(code === 'FINAL_REVISION_CONFLICT'
+      ? 'The final version changed. Review the latest version before saving again.'
+      : 'The source draft changed. Review the report before saving again.')
+    setWorkspaceMode('content')
+    setPane('final')
+  }
+
   async function saveEditedFinal() {
-    if (!currentVariant?.finalContent || !content.trim()) return
+    const draft = editorRef.current?.readMarkdown() ?? content
+    if (!currentVariant?.finalContent || !impactPreview.canSave || draft.trim() !== content.trim()) return
     setBusy('save')
     try {
       const response = await apiFetch(`/api/reports/${reportId}/final`, {
@@ -200,17 +260,25 @@ export function ReportWorkspace({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           variant,
-          content,
-          templateId: currentVariant.templateId,
-          templateName: currentVariant.templateName,
-          templateContent: currentVariant.templateContent,
-          aiStyle: currentVariant.aiStyle,
+          content: draft,
           sourceRevision: currentVariant.sourceRevision,
+          expectedFinalRevision: currentVariant.finalRevision,
         }),
       })
       const updated = await response.json()
+      if (response.status === 409 && (updated.code === 'FINAL_REVISION_CONFLICT' || updated.code === 'SOURCE_REVISION_CONFLICT')) {
+        await reloadFinalForReview(draft, updated.code)
+        return
+      }
       if (!response.ok) throw new Error((updated.error || 'Save failed') + traceSuffix(response))
-      acceptGeneratedVariant(updated)
+      // Legacy saves return the report row, while modern saves return the audience variant.
+      acceptGeneratedVariant(currentVariant.id < 0 ? {
+        ...currentVariant,
+        finalContent: updated.content,
+        finalStatus: 'current',
+        finalRevision: updated.finalRevision,
+        updatedAt: updated.updatedAt,
+      } : updated, updated.annotationImpact)
       toast.success('Final version saved')
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Save failed')
@@ -229,6 +297,7 @@ export function ReportWorkspace({
       const normalized = normalizeBundle(data)
       const next = normalized.variants.find((item) => item.variant === variant)
       setBundle(normalized)
+      setSaveConflict(null)
       setContent(next?.finalContent ?? next?.sourceDraft ?? '')
       setEditorKey((key) => key + 1)
       setPane('source')
@@ -253,7 +322,7 @@ export function ReportWorkspace({
   }
 
   async function deleteReport() {
-    if (!confirm('Delete this report? Related AI sessions, messages, and proposals will also be deleted.')) return
+    if (!confirm('Delete this report and its annotations and legacy generation history?')) return
     setBusy('delete')
     try {
       const response = await apiFetch(`/api/reports/${reportId}`, { method: 'DELETE' })
@@ -374,6 +443,7 @@ export function ReportWorkspace({
   }
 
   const statusLabel = finalStatusText(hasFinal, finalStatus)
+  const reviewPath = `/reports/${reportId}?audience=${variant}`
 
   return (
     <div className={styles.surface}>
@@ -436,7 +506,7 @@ export function ReportWorkspace({
 
       <div className={styles.workspaceBar}>
         {audienceTabs}
-        <div className={styles.modeTabs} role="group" aria-label="Report workspace mode">
+        {legacyReportGeneration && !reviewOpen && <div className={styles.modeTabs} role="group" aria-label="Report workspace mode">
           <button
             type="button"
             className={`${styles.modeTab} ${workspaceMode === 'content' ? styles.modeTabActive : ''}`}
@@ -455,10 +525,33 @@ export function ReportWorkspace({
             <MessageSquareText size={16} aria-hidden="true" />
             AI chat
           </button>
-        </div>
+        </div>}
       </div>
 
-      {workspaceMode === 'ai' ? (
+      {reviewOpen ? (
+        <div className={styles.reviewSurface}>
+          <div className={styles.inlineActions}>
+            <Link className={styles.textButton} to={reviewPath}>Back to report content</Link>
+          </div>
+          {reviewingProposal && proposalId && proposalSessionId ? (
+            <AgentProposalReview
+              key={`${proposalSessionId}:${proposalId}:${variant}`}
+              sessionId={proposalSessionId}
+              proposalId={proposalId}
+              reportId={reportId}
+              audience={variant}
+              onAccepted={acceptGeneratedVariant}
+            />
+          ) : legacyProposalId && (
+            <LegacyFinalReview
+              key={`${legacyProposalId}:${variant}`}
+              reportId={reportId}
+              audience={variant}
+              proposalId={legacyProposalId}
+            />
+          )}
+        </div>
+      ) : legacyReportGeneration && workspaceMode === 'ai' ? (
         <GenerationWorkspace
           key={`${reportId}-${variant}-${currentVariant.sourceRevision}`}
           reportId={reportId}
@@ -490,6 +583,12 @@ export function ReportWorkspace({
 
               <div hidden={pane !== 'final'}>
                 <div className={styles.documentPanel}>
+                  {saveConflict && (
+                    <div className={styles.staleNotice} role="alert">
+                      <AlertTriangle size={16} aria-hidden="true" />
+                      <span>{saveConflict}</span>
+                    </div>
+                  )}
                   {hasFinal ? (
                     <>
                       <div className={styles.panelLabelRow}>
@@ -506,12 +605,17 @@ export function ReportWorkspace({
                         </div>
                       )}
                       <div className={styles.finalDocument}>
-                        <div
-                          data-testid="final-report-body"
-                          className={styles.documentBody}
-                        >
-                          <ReactMarkdown remarkPlugins={[remarkGfm]}>{currentVariant.finalContent}</ReactMarkdown>
-                        </div>
+                        <AnnotatedFinal
+                          key={`${reportId}:${variant}:${currentVariant.finalRevision}:${citedAnnotation ?? ''}:${citedReply ?? ''}`}
+                          reportID={reportId}
+                          audience={variant}
+                          markdown={currentVariant.finalContent ?? ''}
+                          bodyClassName={styles.documentBody}
+                          citedAnnotation={citedAnnotation}
+                          citedReply={citedReply}
+                          impact={impactReceipt?.audience === variant && impactReceipt.revision === currentVariant.finalRevision
+                            ? impactReceipt.impact : undefined}
+                        />
                       </div>
                       {editable && (
                         <div className={styles.inlineActions}>
@@ -529,12 +633,12 @@ export function ReportWorkspace({
                       <p>
                         The source draft is a deterministic, read-only inventory of frozen evidence
                         for the {variantLabels[variant]} audience. It is not a candidate final.
-                        {editable
-                          ? ' Open AI generation to review a proposal before adoption.'
-                          : ' No final has been adopted for this audience.'}
+                        {editable && (legacyReportGeneration
+                          ? ' Open AI generation to review a proposal.'
+                          : ' Ask Agent to draft a proposal for this audience.')}
                       </p>
                       <div className={styles.noFinalActions}>
-                        {editable && (
+                        {legacyReportGeneration && editable && (
                           <button type="button" className={styles.primaryButton} onClick={() => setWorkspaceMode('ai')}>
                             <Plus size={16} aria-hidden="true" />
                             Open AI generation
@@ -610,14 +714,24 @@ export function ReportWorkspace({
                       type="button"
                       className={styles.primaryButton}
                       onClick={() => void saveEditedFinal()}
-                      disabled={busy !== null}
+                      disabled={busy !== null || !impactPreview.canSave}
                     >
                       <Save size={16} aria-hidden="true" />
                       Save
                     </button>
                   </div>
+                  <AnnotationImpactPreview
+                    relevant={impactPreview.relevant}
+                    result={impactPreview.result}
+                    onRetry={(conflict) => {
+                      if (conflict) {
+                        void reloadFinalForReview(content, conflict)
+                          .catch((error: Error) => toast.error(error.message))
+                      } else impactPreview.retry()
+                    }}
+                  />
                   <div className={styles.editorShell}>
-                    <MilkdownEditor key={editorKey} value={content} onChange={setContent} />
+                    <MilkdownEditor key={editorKey} editorRef={editorRef} value={content} onChange={setContent} />
                   </div>
                 </div>
               )}
@@ -632,18 +746,25 @@ export function ReportWorkspace({
               sourceDraft={currentVariant.sourceDraft}
               hasFinal={hasFinal}
               finalStatus={finalStatus}
-              acceptedProposalId={currentVariant.acceptedProposalId}
+              acceptedProposalId={currentVariant.agentProposalId ?? currentVariant.acceptedProposalId}
               templateName={currentVariant.templateName}
               aiStyle={currentVariant.aiStyle}
               editable={editable}
-              onOpenGeneration={() => setWorkspaceMode('ai')}
+              onOpenGeneration={legacyReportGeneration ? () => setWorkspaceMode('ai') : undefined}
               onEditFinal={() => setPane('edit')}
             />
+            <FinalSources key={currentVariant.id} variant={currentVariant} />
           </WorkbenchLayout.Rail>
         </WorkbenchLayout>
       )}
     </div>
   )
+}
+
+function positiveQueryID(value: string | null): number | undefined {
+  if (!value || !/^[1-9]\d*$/.test(value)) return
+  const parsed = Number(value)
+  return Number.isSafeInteger(parsed) ? parsed : undefined
 }
 
 function PaneTab({

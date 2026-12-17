@@ -27,7 +27,11 @@ LIMIT 1;
 -- length varies per request, which sqlc's numbered placeholders cannot express.
 -- name: ListEvents :many
 SELECT id, event_time, source, content, CAST(metadata AS BLOB) AS metadata, category, created_at, updated_at, is_important,
-       (SELECT COUNT(*) FROM comment_references WHERE comment_references.referenced_event_id = raw_events.id) AS comment_referrer_count
+       (SELECT COUNT(*) FROM comment_references WHERE comment_references.referenced_event_id = raw_events.id) AS comment_referrer_count,
+       CAST(
+         (SELECT COUNT(*) FROM report_annotation_references WHERE referenced_event_id = raw_events.id) +
+         (SELECT COUNT(*) FROM report_annotation_reply_references WHERE referenced_event_id = raw_events.id)
+         AS INTEGER) AS annotation_referrer_count
 FROM raw_events
 WHERE (sqlc.arg('week_filter') = 0
        OR (sqlc.arg('week_filter') = 1
@@ -98,3 +102,41 @@ DELETE FROM comment_references WHERE referenced_event_id = ?;
 -- JSON column stored as TEXT, hence the CAST on the read path.
 -- name: ListCollectSourcesForAliases :many
 SELECT id, CAST(config AS BLOB) AS config FROM collect_sources;
+
+-- name: DeleteAnnotationReferencesForEvent :exec
+DELETE FROM report_annotation_references WHERE referenced_event_id = ?;
+
+-- name: DeleteAnnotationReplyReferencesForEvent :exec
+DELETE FROM report_annotation_reply_references WHERE referenced_event_id = ?;
+
+-- name: HasEventUndoReferrers :one
+SELECT CAST((
+  EXISTS(SELECT 1 FROM event_references AS ref
+         JOIN raw_events AS citing ON citing.id = ref.event_id
+         WHERE ref.referenced_event_id = sqlc.arg(id) AND citing.id <> sqlc.arg(id))
+  OR EXISTS(SELECT 1 FROM comment_references WHERE referenced_event_id = sqlc.arg(id))
+  OR EXISTS(SELECT 1 FROM report_annotation_references WHERE referenced_event_id = sqlc.arg(id))
+  OR EXISTS(SELECT 1 FROM report_annotation_reply_references WHERE referenced_event_id = sqlc.arg(id))
+  OR EXISTS(SELECT 1 FROM report_event_snapshots WHERE raw_event_id = sqlc.arg(id))
+) AS INTEGER);
+
+-- name: ListEventChangeLinks :many
+SELECT kind, linked_id FROM (
+  SELECT 'Event references' AS kind, event_references.referenced_event_id AS linked_id
+  FROM event_references WHERE event_references.event_id = sqlc.arg(id)
+  UNION ALL
+  SELECT 'Referring events', event_references.event_id
+  FROM event_references WHERE event_references.referenced_event_id = sqlc.arg(id)
+  UNION ALL
+  SELECT 'Plan item references', event_plan_references.plan_item_id
+  FROM event_plan_references WHERE event_plan_references.event_id = sqlc.arg(id)
+  UNION ALL
+  SELECT 'Referring comments', comment_references.comment_id
+  FROM comment_references WHERE comment_references.referenced_event_id = sqlc.arg(id)
+  UNION ALL
+  SELECT 'Referring annotations', report_annotation_references.annotation_id
+  FROM report_annotation_references WHERE report_annotation_references.referenced_event_id = sqlc.arg(id)
+  UNION ALL
+  SELECT 'Referring annotation replies', report_annotation_reply_references.reply_id
+  FROM report_annotation_reply_references WHERE report_annotation_reply_references.referenced_event_id = sqlc.arg(id)
+) ORDER BY kind, linked_id;

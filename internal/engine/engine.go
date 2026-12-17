@@ -10,14 +10,12 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"math"
 	"net/http"
 	"sync"
 	"time"
 
 	"github.com/dev-zapi/weekly-reporter/internal/aiclient"
 	"github.com/dev-zapi/weekly-reporter/internal/api/jsdate"
-	"github.com/dev-zapi/weekly-reporter/internal/api/jsnum"
 	"github.com/dev-zapi/weekly-reporter/internal/api/jsstr"
 	"github.com/dev-zapi/weekly-reporter/internal/db"
 	"github.com/dev-zapi/weekly-reporter/internal/engine/tools"
@@ -460,26 +458,23 @@ func (e *Engine) StreamTurn(w http.ResponseWriter, r *http.Request, prepared *Pr
 			}
 		}
 
-		temperature, ok := jsnum.ParseFloat(prepared.Detail.Session.Temperature)
-		if !ok {
-			temperature = math.NaN()
+		var temperature float64
+		omitTemperature := prepared.Config.Temperature == nil
+		if !omitTemperature {
+			temperature = *prepared.Config.Temperature
 		}
 
 		providerOptions := make([]aiclient.StepOption, 0, 1)
 		if e.replayOutputItems {
 			providerOptions = append(providerOptions, aiclient.WithReplayOutputItems(true))
 		}
-		provider := e.newProvider(aiclient.Config{
-			Protocol: prepared.Config.Protocol,
-			BaseURL:  prepared.Config.BaseURL,
-			APIKey:   prepared.Config.APIKey,
-			Model:    prepared.Config.Model,
-		}, toolDefinitions(), providerOptions...)
+		provider := e.newProvider(prepared.Config.Config, toolDefinitions(), providerOptions...)
 
 		request := aiclient.StepRequest{
 			System:          system,
 			Messages:        messages,
 			Temperature:     temperature,
+			OmitTemperature: omitTemperature,
 			MaxOutputTokens: maxOutputTokens,
 		}
 
@@ -525,6 +520,7 @@ func (e *Engine) StreamTurn(w http.ResponseWriter, r *http.Request, prepared *Pr
 			next := aiclient.StepRequest{
 				System:             system,
 				Temperature:        temperature,
+				OmitTemperature:    omitTemperature,
 				MaxOutputTokens:    maxOutputTokens,
 				PreviousResponseID: result.ResponseID,
 			}

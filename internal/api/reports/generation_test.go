@@ -190,8 +190,8 @@ func TestGenerateReportSendsOnlyTheSelectedLeadershipDraft(t *testing.T) {
 	if request["model"] != "mock-model" {
 		t.Fatalf("model = %v", request["model"])
 	}
-	if temperature, ok := request["temperature"].(float64); !ok || temperature != 0.3 {
-		t.Fatalf("temperature = %v, want 0.3 (formal style)", request["temperature"])
+	if temperature, sent := request["temperature"]; sent {
+		t.Fatalf("legacy style temperature was sent: %v", temperature)
 	}
 	prompt := promptText(t, request)
 	for _, want := range []string{"- 领导可见事项", "# 本周工作", "受众版本：领导版"} {
@@ -525,6 +525,7 @@ func TestAcceptProposalRoute(t *testing.T) {
 		Variant struct {
 			FinalContent       *string `json:"finalContent"`
 			FinalStatus        string  `json:"finalStatus"`
+			FinalRevision      int64   `json:"finalRevision"`
 			AcceptedProposalID *int64  `json:"acceptedProposalId"`
 		} `json:"variant"`
 	}
@@ -535,7 +536,7 @@ func TestAcceptProposalRoute(t *testing.T) {
 		t.Fatalf("body = %s", rec.Body.String())
 	}
 	if body.Variant.FinalContent == nil || *body.Variant.FinalContent != "# 提案正文" ||
-		body.Variant.FinalStatus != "current" ||
+		body.Variant.FinalStatus != "current" || body.Variant.FinalRevision != 1 ||
 		body.Variant.AcceptedProposalID == nil || *body.Variant.AcceptedProposalID != proposalID {
 		t.Fatalf("variant = %+v", body.Variant)
 	}
@@ -682,5 +683,29 @@ func TestRefreshQuerySnapshotRoute(t *testing.T) {
 	rec = h.do(http.MethodPost, "/api/reports/"+itoa(reportID)+"/generation-sessions/999/query-snapshots/refresh", `{}`)
 	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), `"code":"SESSION_NOT_FOUND"`) {
 		t.Fatalf("missing session: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestLegacyAdoptionChecksFinalRevisionAndReturnsAnnotationImpact(t *testing.T) {
+	h, reportID, sessionID := newStreamHarness(t, &routeFakeProvider{})
+	proposalID := seedProposal(t, h, reportID, sessionID, "pending", 1)
+	report := "/api/reports/" + itoa(reportID)
+	final := h.do(http.MethodPut, report+"/final", `{"variant":"personal","content":"Original baseline."}`)
+	if final.Code != http.StatusOK {
+		t.Fatalf("save = %d: %s", final.Code, final.Body)
+	}
+	annotation := h.do(http.MethodPost, report+"/variants/personal/annotations", `{"body":"Check baseline","anchor":{"blockIndex":0}}`)
+	if annotation.Code != http.StatusCreated {
+		t.Fatalf("annotate = %d: %s", annotation.Code, annotation.Body)
+	}
+	path := turnPath(reportID, sessionID) + "/proposals/" + itoa(proposalID) + "/accept"
+	conflict := h.do(http.MethodPost, path, `{"expectedFinalRevision":0}`)
+	if conflict.Code != http.StatusConflict || !strings.Contains(conflict.Body.String(), "FINAL_REVISION_CONFLICT") {
+		t.Fatalf("stale adopt = %d: %s", conflict.Code, conflict.Body)
+	}
+	accepted := h.do(http.MethodPost, path, `{"expectedFinalRevision":1}`)
+	if accepted.Code != http.StatusOK || !strings.Contains(accepted.Body.String(), `"finalRevision":2`) ||
+		!strings.Contains(accepted.Body.String(), `"annotationImpact":{"review":[`) || !strings.Contains(accepted.Body.String(), `"number":"A1"`) {
+		t.Fatalf("adopt = %d: %s", accepted.Code, accepted.Body)
 	}
 }

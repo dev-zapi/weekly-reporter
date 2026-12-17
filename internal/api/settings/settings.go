@@ -48,6 +48,8 @@ func Mount(r chi.Router, deps Deps) {
 	r.Get("/settings/ai", getConfigHandler(deps))
 	r.Put("/settings/ai", putConfigHandler(deps))
 	r.Delete("/settings/ai", deleteConfigHandler(deps))
+	r.Get("/settings/ai/model-parameters", getModelParametersHandler(deps))
+	r.Post("/settings/ai/model-parameters/verify", verifyEffortHandler(deps))
 	r.Get("/settings/ai/models", listModelsHandler(deps))
 	r.Post("/settings/ai/models", probeModelsHandler(deps))
 	r.Post("/settings/ai/test", testConnectionHandler(deps))

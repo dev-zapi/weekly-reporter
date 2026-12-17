@@ -2,9 +2,9 @@
 // through, and the two terminal failures no caller can improve on
 // (unreachable server, 401).
 //
-// A connection failure is reported here because the fix is always the same
-// (start the server). A 401 is terminal for the same reason (provision
-// credentials), and both point at the exact next command.
+// A connection failure usually calls for starting the server. A caller that
+// submitted a write can supply a readback hint to reconcile its outcome.
+// A 401 directs the caller to provision credentials.
 
 import { detectAgentName, resolveCredentials, SKILL_NAME } from './auth.mjs'
 import { fail, failUnauthorized } from './errors.mjs'
@@ -31,7 +31,7 @@ export function buildHeaders(extra = {}) {
  * Call the weekly-reporter API and return `{ status, body, bodyParsed }`.
  * `bodyParsed` is false for 204 and HTML error pages, which have no JSON body.
  */
-export async function api(path, init = {}) {
+export async function api(path, init = {}, connectionFailureFix) {
   const { baseUrl } = resolveCredentials()
   const headers = buildHeaders(init.headers)
 
@@ -42,7 +42,7 @@ export async function api(path, init = {}) {
     fail(
       `Cannot reach weekly-reporter at ${baseUrl}`,
       'is the server running?',
-      'start it with npm run dev (or point the client elsewhere with WEEKLY_REPORTER_BASE_URL)',
+      connectionFailureFix ?? 'start it with npm run dev (or point the client elsewhere with WEEKLY_REPORTER_BASE_URL)',
       { status: null },
     )
   }

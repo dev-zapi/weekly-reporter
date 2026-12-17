@@ -403,14 +403,14 @@ func TestVerifyLedgerFailsClosed(t *testing.T) {
 
 // ---------------------------------------------------------------- corpus
 
-// 真实语料必须冻结在 41 条，结构自洽（dialect/idx/tag/文件齐全）。
+// 真实语料必须保留 41 条冻结基线，结构自洽（dialect/idx/tag/文件齐全）。
 func TestEmbeddedCorpusFrozenHead(t *testing.T) {
 	corpus, err := migrate.DefaultCorpus()
 	if err != nil {
 		t.Fatalf("DefaultCorpus: %v", err)
 	}
-	if n := corpus.Len(); n != 41 {
-		t.Fatalf("冻结头部应为 41 条，实际 %d", n)
+	if n := corpus.Len(); n < 41 {
+		t.Fatalf("冻结基线应至少含 41 条，实际 %d", n)
 	}
 	if corpus.Dialect() != "sqlite" {
 		t.Fatalf("dialect 应为 sqlite，实际 %q", corpus.Dialect())
@@ -447,5 +447,232 @@ func TestVerifyLedgerAcceptsProductionQuirks(t *testing.T) {
 	}
 	if err := corpus.VerifyLedger(context.Background(), db); err != nil {
 		t.Fatalf("生产形状的账本应通过校验: %v", err)
+	}
+}
+
+func TestFinalRevisionMigrationBackfillsOnlyExistingFinals(t *testing.T) {
+	ctx := context.Background()
+	db := newDB(t)
+	full, err := migrate.DefaultCorpus()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var whens []int64
+	var tags []string
+	baselineSQL := make(map[string]string)
+	for _, entry := range full.Entries()[:41] {
+		whens = append(whens, entry.When)
+		tags = append(tags, entry.Tag)
+		baselineSQL[entry.Tag] = string(entry.SQL)
+	}
+	baseline := testCorpus(t, whens, tags, baselineSQL)
+	if _, err := baseline.Migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`
+		INSERT INTO reports (id, title, content, week_start, week_end, created_at, updated_at)
+		VALUES (1, 'Modern', 'Personal source', '2026-07-05', '2026-07-10', 0, 0),
+		       (2, 'Legacy', 'Legacy final', '2026-07-12', '2026-07-17', 0, 0),
+		       (3, 'Empty legacy', '', '2026-07-19', '2026-07-24', 0, 0),
+		       (4, 'Empty variant', '', '2026-07-26', '2026-07-31', 0, 0);
+		INSERT INTO report_variants (id, report_id, variant, source_draft, final_content, final_status, created_at, updated_at)
+		VALUES (1, 1, 'leadership', '', 'Existing stale final', 'stale', 0, 0),
+		       (2, 1, 'personal', '', NULL, 'none', 0, 0),
+		       (3, 4, 'personal', '', '', 'current', 0, 0),
+		       (4, 4, 'leadership', '', 'Unaccepted preview', 'none', 0, 0);
+	`); err != nil {
+		t.Fatal(err)
+	}
+
+	applied, err := full.Migrate(ctx, db)
+	if err != nil || applied != full.Len()-baseline.Len() {
+		t.Fatalf("apply appended migrations: count %d, error %v", applied, err)
+	}
+	for _, rows := range []struct {
+		query string
+		want  []int
+	}{
+		{"SELECT final_revision FROM report_variants ORDER BY id", []int{1, 0, 0, 0}},
+		{"SELECT legacy_final_revision FROM reports ORDER BY id", []int{0, 1, 0, 0}},
+	} {
+		results, err := db.Query(rows.query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range rows.want {
+			var got int
+			if !results.Next() {
+				t.Fatalf("%s returned too few rows: %v", rows.query, results.Err())
+			}
+			if err := results.Scan(&got); err != nil || got != want {
+				t.Fatalf("%s got %d, want %d (%v)", rows.query, got, want, err)
+			}
+		}
+		if results.Next() || results.Err() != nil {
+			t.Fatalf("%s returned unexpected rows: %v", rows.query, results.Err())
+		}
+		if err := results.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestAnnotationThreadMigrationIndexesExistingCitations(t *testing.T) {
+	ctx := context.Background()
+	db := newDB(t)
+	full, err := migrate.DefaultCorpus()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var whens []int64
+	var tags []string
+	baselineSQL := make(map[string]string)
+	for _, entry := range full.Entries() {
+		if entry.Tag == "0044_report_annotation_threads" {
+			break
+		}
+		whens = append(whens, entry.When)
+		tags = append(tags, entry.Tag)
+		baselineSQL[entry.Tag] = string(entry.SQL)
+	}
+	baseline := testCorpus(t, whens, tags, baselineSQL)
+	if _, err := baseline.Migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`
+		INSERT INTO reports (id, title, content, week_start, week_end, created_at, updated_at)
+		VALUES (1, 'Legacy', 'Legacy final', '2026-07-12', '2026-07-17', 0, 0);
+		INSERT INTO report_annotation_counters (variant_id, report_id, last_number) VALUES (-1, 1, 1);
+		INSERT INTO report_annotations (variant_id, number, body, anchor, author, created_at, updated_at)
+		VALUES (-1, 1, ?, '{}', '{}', 0, 0);
+	`, "@0007 x@8 @9. \ufeff@10\u3000@7 @11\x00 @12 @0"); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := full.Migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	var ids *string
+	if err := db.QueryRow(`
+		SELECT group_concat(referenced_event_id, ',') FROM (
+			SELECT referenced_event_id FROM report_annotation_references ORDER BY referenced_event_id
+		)
+	`).Scan(&ids); err != nil {
+		t.Fatal(err)
+	}
+	if ids == nil {
+		t.Fatal("existing annotation citation index is empty")
+	}
+	if *ids != "7,10,12" {
+		t.Fatalf("indexed event IDs = %s, want 7,10,12", *ids)
+	}
+}
+
+func TestModelParameterMigrationBackfillsLegacyConnection(t *testing.T) {
+	ctx := context.Background()
+	db := newDB(t)
+	full, err := migrate.DefaultCorpus()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var whens []int64
+	var tags []string
+	baselineSQL := make(map[string]string)
+	for _, entry := range full.Entries() {
+		if entry.Tag == "0046_shared_model_parameters" {
+			break
+		}
+		whens = append(whens, entry.When)
+		tags = append(tags, entry.Tag)
+		baselineSQL[entry.Tag] = string(entry.SQL)
+	}
+	baseline := testCorpus(t, whens, tags, baselineSQL)
+	if _, err := baseline.Migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`
+		INSERT INTO ai_config (protocol, api_url, api_key, model, created_at, updated_at)
+		VALUES ('openai-compatible', 'https://provider.example/v1', 'key', 'legacy-model', 1, 1);
+		INSERT INTO ai_styles (key, label, system_prompt, temperature, created_at, updated_at)
+		VALUES ('legacy', 'Legacy style', 'Write briefly.', '0.7', 1, 1);
+		INSERT INTO agent_sessions (id, title, instructions, created_at, updated_at)
+		VALUES (1, 'Legacy session', 'Instructions', 1, 1);
+		INSERT INTO agent_turns (session_id, sequence, client_submission_id, message, time_zone, status, protocol, model, created_at)
+		VALUES (1, 1, 'first', 'Question', 'UTC', 'completed', 'openai-compatible', 'legacy-model', 1);
+	`); err != nil {
+		t.Fatal(err)
+	}
+	applied, err := full.Migrate(ctx, db)
+	if err != nil || applied != full.Len()-baseline.Len() {
+		t.Fatalf("apply model migration: count %d, error %v", applied, err)
+	}
+	var protocol, apiURL, apiKey, model, verified, enabled, historicalTemperature string
+	var temperature *float64
+	var historicalParameters *string
+	err = db.QueryRow(`
+		SELECT c.protocol, c.api_url, c.api_key, c.model, p.temperature, p.verified_efforts_json, p.enabled_efforts_json,
+		       (SELECT temperature FROM ai_styles WHERE key = 'legacy'), (SELECT model_parameters_json FROM agent_turns)
+		FROM ai_config c
+		JOIN ai_model_parameters p ON p.protocol = c.protocol AND p.api_url = c.api_url AND p.model = c.model
+	`).Scan(&protocol, &apiURL, &apiKey, &model, &temperature, &verified, &enabled, &historicalTemperature, &historicalParameters)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if protocol != "openai-compatible" || apiURL != "https://provider.example/v1" || apiKey != "key" || model != "legacy-model" ||
+		temperature != nil || verified != "[]" || enabled != "[]" || historicalTemperature != "0.7" || historicalParameters != nil {
+		t.Fatal("migration did not preserve the connection and historical records with empty new model parameters")
+	}
+}
+
+func TestAgentTimestampMigrationNormalizesOnlyMillisecondRows(t *testing.T) {
+	ctx := context.Background()
+	db := newDB(t)
+	full, err := migrate.DefaultCorpus()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var whens []int64
+	var tags []string
+	baselineSQL := make(map[string]string)
+	for _, entry := range full.Entries() {
+		if entry.Tag == "0055_agent_timestamps_seconds" {
+			break
+		}
+		whens = append(whens, entry.When)
+		tags = append(tags, entry.Tag)
+		baselineSQL[entry.Tag] = string(entry.SQL)
+	}
+	baseline := testCorpus(t, whens, tags, baselineSQL)
+	if _, err := baseline.Migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`
+		INSERT INTO agent_sessions (id, title, instructions, created_at, updated_at)
+		VALUES (1, 'Milliseconds', '', 1797382800123, 1797382800456),
+		       (2, 'Seconds', '', 1797382800, 1797382801);
+		INSERT INTO agent_turns (id, session_id, sequence, client_submission_id, message, time_zone, status, protocol, model, created_at, finished_at)
+		VALUES (1, 1, 1, 'first', 'Question', 'UTC', 'completed', 'openai-compatible', 'scripted', 1797382800123, 1797382801456),
+		       (2, 2, 1, 'second', 'Question', 'UTC', 'running', 'openai-compatible', 'scripted', 1797382802, NULL);
+		INSERT INTO agent_pending_changes (turn_id, operation, params_json, reason, source_json, target, version, before_json, diff_json, result_json, created_at, resolved_at)
+		VALUES (1, 'collect_sources.sync', '{}', 'reason', '{}', 'sources', 'v1', '{}', '[]', '{"until":1797382800123}', 1797382800123, 1797382802456);
+	`); err != nil {
+		t.Fatal(err)
+	}
+	if applied, err := full.Migrate(ctx, db); err != nil || applied != 1 {
+		t.Fatalf("applied %d migrations: %v", applied, err)
+	}
+	var values string
+	if err := db.QueryRow(`SELECT
+		(SELECT group_concat(created_at || '/' || updated_at) FROM agent_sessions) || ':' ||
+		(SELECT group_concat(created_at || '/' || coalesce(finished_at, 'NULL')) FROM agent_turns) || ':' ||
+		(SELECT created_at || '/' || resolved_at || '/' || json_extract(result_json, '$.until') FROM agent_pending_changes)`).Scan(&values); err != nil {
+		t.Fatal(err)
+	}
+	if want := "1797382800/1797382800,1797382800/1797382801:1797382800/1797382801,1797382802/NULL:1797382800/1797382802/1797382800123"; values != want {
+		t.Fatalf("timestamp migration = %s, want %s", values, want)
 	}
 }

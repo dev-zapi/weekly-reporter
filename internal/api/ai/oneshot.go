@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	"github.com/dev-zapi/weekly-reporter/internal/aiclient"
+	"github.com/dev-zapi/weekly-reporter/internal/modelconfig"
 )
 
 // AIConfigError 是 provider.ts 里 `AI_API_KEY 未配置` 那个错误类的对应物：
@@ -14,31 +15,11 @@ type AIConfigError struct{ Message string }
 
 func (e *AIConfigError) Error() string { return e.Message }
 
-// newClient 复刻 src/lib/ai.ts 的 getModel：读 ai_config 单行并建客户端，
-// 没有配置行时抛 AIConfigError。
-func (d *Deps) newClient(ctx context.Context) (*aiclient.Client, error) {
-	row, err := d.Queries.GetAIConfigForAI(ctx)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, &AIConfigError{Message: "AI_API_KEY 未配置"}
-	}
-	if err != nil {
-		return nil, err
-	}
-
-	return aiclient.New(aiclient.Config{
-		Protocol: row.Protocol,
-		BaseURL:  row.ApiUrl,
-		APIKey:   row.ApiKey,
-		Model:    row.Model,
-	}), nil
-}
-
 // polishEvent 复刻 src/lib/ai.ts 的 polishEvent。
-func (d *Deps) polishEvent(ctx context.Context, content, systemPrompt string, temperature float64) (string, error) {
+func (d *Deps) polishEvent(ctx context.Context, content, systemPrompt string) (string, error) {
 	object, err := d.generate(ctx, aiclient.ObjectRequest{
-		Prompt:      systemPrompt + "\n\n请润色以下内容。保持原意不变，仅优化表达方式、补充数据感、调整句式。直接返回润色后文本，不要添加任何解释。\n内容中的 @数字（如 @7008）是对另一事件的引用，必须原样保留，不改写、不展开、不删除。\n\n" + content,
-		Temperature: temperature,
-		Schema:      jsonRaw(polishSchema),
+		Prompt: systemPrompt + "\n\n请润色以下内容。保持原意不变，仅优化表达方式、补充数据感、调整句式。直接返回润色后文本，不要添加任何解释。\n内容中的 @数字（如 @7008）是对另一事件的引用，必须原样保留，不改写、不展开、不删除。\n\n" + content,
+		Schema: jsonRaw(polishSchema),
 	}, validatePolished)
 	if err != nil {
 		return "", err
@@ -63,15 +44,13 @@ func (d *Deps) expandSection(
 	sectionTitle string,
 	existingItems, events []any,
 	systemPrompt string,
-	temperature float64,
 ) ([]expandedItem, error) {
 	object, err := d.generate(ctx, aiclient.ObjectRequest{
 		Prompt: systemPrompt + "\n\n章节标题：" + sectionTitle +
 			"\n\n已有条目：\n" + jsJoin(existingItems, "\n") +
 			"\n\n可用事件素材：\n" + jsJoin(events, "\n") +
 			"\n\n请基于事件素材生成新的条目来补充这个章节。每条与已有条目不重复，格式与已有条目保持一致。仅输出新条目内容，不要扩写或修改已有条目。",
-		Temperature: temperature,
-		Schema:      jsonRaw(expandSchema),
+		Schema: jsonRaw(expandSchema),
 	}, validateNewItems)
 	if err != nil {
 		return nil, err
@@ -93,11 +72,10 @@ func (d *Deps) expandSection(
 }
 
 // unifyStyle 复刻 src/lib/ai.ts 的 unifyStyle。
-func (d *Deps) unifyStyle(ctx context.Context, content, systemPrompt string, temperature float64) (string, float64, error) {
+func (d *Deps) unifyStyle(ctx context.Context, content, systemPrompt string) (string, float64, error) {
 	object, err := d.generate(ctx, aiclient.ObjectRequest{
-		Prompt:      systemPrompt + "\n\n请统一以下内容的写作风格。主要调整句式、用词和详略程度，保持内容信息量不变。\n\n" + content,
-		Temperature: temperature,
-		Schema:      jsonRaw(unifySchema),
+		Prompt: systemPrompt + "\n\n请统一以下内容的写作风格。主要调整句式、用词和详略程度，保持内容信息量不变。\n\n" + content,
+		Schema: jsonRaw(unifySchema),
 	}, validateUnified)
 	if err != nil {
 		return "", 0, err
@@ -119,11 +97,19 @@ func (d *Deps) unifyStyle(ctx context.Context, content, systemPrompt string, tem
 // 顺序照 ai.ts：getModel() 在 generateObject 之前，所以「没配置」的
 // AIConfigError 先于任何解析错误抛出。
 func (d *Deps) generate(ctx context.Context, req aiclient.ObjectRequest, validate func(map[string]any) error) (map[string]any, error) {
-	client, err := d.newClient(ctx)
+	config, err := modelconfig.Current(ctx, d.Queries)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, &AIConfigError{Message: "AI_API_KEY 未配置"}
+	}
 	if err != nil {
 		return nil, err
 	}
-	text, err := client.GenerateObject(ctx, req)
+	temperature := config.Parameters.TemperatureFor(config.Client.Protocol, "")
+	req.OmitTemperature = temperature == nil
+	if temperature != nil {
+		req.Temperature = *temperature
+	}
+	text, err := aiclient.New(config.Client).GenerateObject(ctx, req)
 	if err != nil {
 		return nil, err
 	}

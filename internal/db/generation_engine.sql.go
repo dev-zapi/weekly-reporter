@@ -498,36 +498,3 @@ func (q *Queries) UpdateGenerationTurnFinishForGenerationEngine(ctx context.Cont
 	)
 	return i, err
 }
-
-const updateReportVariantAcceptedForGenerationEngine = `-- name: UpdateReportVariantAcceptedForGenerationEngine :exec
-UPDATE report_variants
-SET final_content = ?, final_status = 'current', template_id = ?, template_name = ?,
-    template_content = ?, ai_style = ?, accepted_proposal_id = ?, updated_at = ?
-WHERE id = ?
-`
-
-type UpdateReportVariantAcceptedForGenerationEngineParams struct {
-	FinalContent       *string `json:"final_content"`
-	TemplateID         *string `json:"template_id"`
-	TemplateName       *string `json:"template_name"`
-	TemplateContent    *string `json:"template_content"`
-	AiStyle            *string `json:"ai_style"`
-	AcceptedProposalID *int64  `json:"accepted_proposal_id"`
-	UpdatedAt          int64   `json:"updated_at"`
-	ID                 int64   `json:"id"`
-}
-
-// Accept-proposal variant rewrite (service.ts acceptGenerationProposal).
-func (q *Queries) UpdateReportVariantAcceptedForGenerationEngine(ctx context.Context, arg UpdateReportVariantAcceptedForGenerationEngineParams) error {
-	_, err := q.db.ExecContext(ctx, updateReportVariantAcceptedForGenerationEngine,
-		arg.FinalContent,
-		arg.TemplateID,
-		arg.TemplateName,
-		arg.TemplateContent,
-		arg.AiStyle,
-		arg.AcceptedProposalID,
-		arg.UpdatedAt,
-		arg.ID,
-	)
-	return err
-}

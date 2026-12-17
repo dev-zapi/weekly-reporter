@@ -20,10 +20,10 @@ import (
 // TemplateSelection 是 getTemplateSelection 的结果。
 type TemplateSelection struct {
 	// ID 是请求里用的模板标识：官方模板直接是 `official-*`，用户模板是 `user-<id>`。
-	ID      string
-	Name    string
-	Content string
-	AiStyle string
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Content string `json:"content"`
+	AiStyle string `json:"aiStyle"`
 }
 
 // GetTemplateSelection 复刻 getTemplateSelection(templateId)：
@@ -241,9 +241,9 @@ func collectSourceDraftInputs(ctx context.Context, queries *db.Queries, weekStar
 // CreatedReport 是 createReportWithSourceDrafts 的返回值：报告行、两个变体行与
 // 第 1 版快照（都按 drizzle 的属性名序列化成 camelCase）。
 type CreatedReport struct {
-	Report    ReportJSON
-	Variants  []VariantJSON
-	Snapshots []SnapshotJSON
+	Report    ReportJSON     `json:"report"`
+	Variants  []VariantJSON  `json:"variants"`
+	Snapshots []SnapshotJSON `json:"snapshots"`
 }
 
 // CreateReportInput 是创建报告的输入：周期键是 date-only，Location 是请求偏移
@@ -261,18 +261,17 @@ type CreateReportInput struct {
 //
 // now 由调用方给出，便于测试固定时间戳。
 func CreateReportWithSourceDrafts(ctx context.Context, queries *db.Queries, input CreateReportInput, now int64) (CreatedReport, error) {
-	events, scopes, err := collectSourceDraftInputs(ctx, queries, input.WeekStart, input.WeekEnd, input.StartLocation, input.EndLocation)
-	if err != nil {
-		return CreatedReport{}, err
-	}
-	draftEvents, err := draftEventsFromRows(events)
-	if err != nil {
-		return CreatedReport{}, err
-	}
-	drafts := VariantSourceDrafts(draftEvents, scopes)
-
 	created := CreatedReport{}
-	err = queries.InTx(ctx, func(tx *db.Queries) error {
+	err := queries.InImmediateTx(ctx, func(tx *db.Queries) error {
+		events, scopes, err := collectSourceDraftInputs(ctx, tx, input.WeekStart, input.WeekEnd, input.StartLocation, input.EndLocation)
+		if err != nil {
+			return err
+		}
+		draftEvents, err := draftEventsFromRows(events)
+		if err != nil {
+			return err
+		}
+		drafts := VariantSourceDrafts(draftEvents, scopes)
 		report, err := tx.InsertReport(ctx, db.InsertReportParams{
 			Title:           input.Title,
 			Content:         drafts.Personal, // 旧版列表/搜索客户端仍读这一列
@@ -309,9 +308,8 @@ func CreateReportWithSourceDrafts(ctx context.Context, queries *db.Queries, inpu
 			}
 		}
 
-		variants := make([]int64, 0, len(AudienceVariants))
 		for _, variant := range AudienceVariants {
-			id, err := tx.InsertReportVariantForReportRoutes(ctx, db.InsertReportVariantForReportRoutesParams{
+			_, err := tx.InsertReportVariantForReportRoutes(ctx, db.InsertReportVariantForReportRoutesParams{
 				ReportID:       report.ID,
 				Variant:        variant,
 				SourceDraft:    draftFor(drafts, variant),
@@ -323,7 +321,6 @@ func CreateReportWithSourceDrafts(ctx context.Context, queries *db.Queries, inpu
 			if err != nil {
 				return err
 			}
-			variants = append(variants, id)
 		}
 
 		created.Report = ReportToJSON(report)
@@ -336,28 +333,23 @@ func CreateReportWithSourceDrafts(ctx context.Context, queries *db.Queries, inpu
 			return err
 		}
 		created.Variants = VariantsToJSON(variantRows)
+		snapshots, err := tx.ListReportSnapshotsForReportRoutes(ctx, db.ListReportSnapshotsForReportRoutesParams{
+			ReportID: created.Report.ID, SourceRevision: 1,
+		})
+		if err != nil {
+			return err
+		}
+		created.Snapshots = SnapshotsToJSON(snapshots)
 		return nil
 	})
-	if err != nil {
-		return CreatedReport{}, err
-	}
-
-	snapshots, err := queries.ListReportSnapshotsForReportRoutes(ctx, db.ListReportSnapshotsForReportRoutesParams{
-		ReportID:       created.Report.ID,
-		SourceRevision: 1,
-	})
-	if err != nil {
-		return CreatedReport{}, err
-	}
-	created.Snapshots = SnapshotsToJSON(snapshots)
-	return created, nil
+	return created, err
 }
 
 // ReportBundle 是 getReportBundle 的结果：报告行 + 全部变体 + 当前版本快照。
 type ReportBundle struct {
-	Report    ReportJSON
-	Variants  []VariantJSON
-	Snapshots []SnapshotJSON
+	Report    ReportJSON     `json:"report"`
+	Variants  []VariantJSON  `json:"variants"`
+	Snapshots []SnapshotJSON `json:"snapshots"`
 }
 
 // GetReportBundle 复刻 getReportBundle：currentRevision = max(0, ...变体的
@@ -398,118 +390,6 @@ func GetReportBundle(ctx context.Context, queries *db.Queries, reportID int64) (
 		Variants:  VariantsToJSON(variantRows),
 		Snapshots: SnapshotsToJSON(snapshots),
 	}, nil
-}
-
-// RegenerateSourceDrafts 复刻 regenerateSourceDrafts：重算两个受众的原稿，
-// 版本号 +1、旧终版标 stale，并把个人版原稿写回 reports.content。
-func RegenerateSourceDrafts(ctx context.Context, queries *db.Queries, reportID int64, now int64) (*ReportBundle, error) {
-	report, err := queries.GetReportForReportRoutes(ctx, reportID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-
-	// 存储里只有 date-only 周期键，regenerate 请求没有可用的创建偏移。按 UTC
-	// 折算重算窗口：至少跨部署确定、可测——用进程本地时区只在「服务器时区恰好
-	// 等于用户时区」时才对，UTC 容器里本来就是漂的。这是 #135「服务器时区退出
-	// 用户语义」下的已知限制；完整修复需要持久化创建偏移（超出本套票的无迁移
-	// 约束），该限制由 ADR-0032（#141）记录。
-	events, scopes, err := collectSourceDraftInputs(ctx, queries, report.WeekStart, report.WeekEnd, time.UTC, time.UTC)
-	if err != nil {
-		return nil, err
-	}
-	draftEvents, err := draftEventsFromRows(events)
-	if err != nil {
-		return nil, err
-	}
-	drafts := VariantSourceDrafts(draftEvents, scopes)
-
-	err = queries.InTx(ctx, func(tx *db.Queries) error {
-		current, err := tx.ListReportVariantsForReportRoutes(ctx, db.ListReportVariantsForReportRoutesParams{
-			IDFilter:     int64(0),
-			ReportFilter: int64(1),
-			ReportID:     reportID,
-		})
-		if err != nil {
-			return err
-		}
-		nextRevision := int64(0)
-		for _, variant := range current {
-			if variant.SourceRevision > nextRevision {
-				nextRevision = variant.SourceRevision
-			}
-		}
-		nextRevision++
-
-		for _, event := range events {
-			facts, err := metadataSourceFacts(event.Metadata)
-			if err != nil {
-				return err
-			}
-			classification := ClassifyEventForVariants(facts, scopes)
-			if err := tx.InsertReportSnapshotForReportRoutes(ctx, db.InsertReportSnapshotForReportRoutesParams{
-				ReportID:           reportID,
-				RawEventID:         &event.ID,
-				EventTime:          event.EventTime,
-				Source:             event.Source,
-				Content:            event.Content,
-				Metadata:           metadataPointer(event.Metadata),
-				ProjectScope:       scopeString(classification.ProjectScope),
-				LeadershipIncluded: boolToInt(classification.LeadershipIncluded),
-				PersonalIncluded:   boolToInt(classification.PersonalIncluded),
-				SourceRevision:     nextRevision,
-				CreatedAt:          now,
-			}); err != nil {
-				return err
-			}
-		}
-
-		for _, variant := range AudienceVariants {
-			existing := findVariantRow(current, variant)
-			if existing != nil {
-				finalStatus := "none"
-				// `existing.finalContent ? 'stale' : 'none'`：空串也是假值。
-				if existing.FinalContent != nil && *existing.FinalContent != "" {
-					finalStatus = "stale"
-				}
-				if err := tx.UpdateReportVariantSourceForReportRoutes(ctx, db.UpdateReportVariantSourceForReportRoutesParams{
-					SourceDraft:    draftFor(drafts, variant),
-					SourceRevision: nextRevision,
-					FinalStatus:    finalStatus,
-					UpdatedAt:      now,
-					ID:             existing.ID,
-				}); err != nil {
-					return err
-				}
-				continue
-			}
-			if _, err := tx.InsertReportVariantForReportRoutes(ctx, db.InsertReportVariantForReportRoutesParams{
-				ReportID:       reportID,
-				Variant:        variant,
-				SourceDraft:    draftFor(drafts, variant),
-				FinalStatus:    "none",
-				SourceRevision: nextRevision,
-				CreatedAt:      now,
-				UpdatedAt:      now,
-			}); err != nil {
-				return err
-			}
-		}
-
-		_, err = tx.UpdateReportContentForReportRoutes(ctx, db.UpdateReportContentForReportRoutesParams{
-			Content:   drafts.Personal,
-			UpdatedAt: now,
-			ID:        reportID,
-		})
-		return err
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	return GetReportBundle(ctx, queries, reportID)
 }
 
 // GetReportVariant 复刻 getReportVariant：按 (reportId, variant) 取一行。

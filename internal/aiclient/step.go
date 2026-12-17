@@ -50,10 +50,13 @@ type Event struct {
 	Input string
 }
 
-// TranscriptMessage 是跨轮 transcript 的一条纯文本消息（user / assistant）。
+// TranscriptMessage is a persisted user or assistant message. An assistant
+// message can carry a completed tool batch and its paired results.
 type TranscriptMessage struct {
-	Role string
-	Text string
+	Role            string
+	Text            string
+	ToolCalls       []StepToolCall
+	FunctionOutputs []FunctionOutputItem
 }
 
 // FunctionOutputItem 是上一步某个工具调用的执行结果，用于续轮回放。
@@ -84,6 +87,8 @@ type StepRequest struct {
 	Messages        []TranscriptMessage
 	FunctionOutputs []FunctionOutputItem
 	Temperature     float64
+	OmitTemperature bool
+	ReasoningEffort string
 	MaxOutputTokens int64
 	// PreviousResponseID 由引擎从上一步 StepResult.ResponseID 透传；responses
 	// 适配器默认用它链式续轮。为空时按首步处理。

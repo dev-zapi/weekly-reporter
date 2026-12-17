@@ -147,11 +147,11 @@ refs are refused with the clone hint even with `--confirm`.
 
 ## AI styles (read-only)
 
-A style is a writing-voice configuration — system prompt, temperature, detail level —
-stored in the `ai_styles` table. Styles are managed on the app's `/prompts` page
-(风格管理), **not** by this client. `wrp` reads them for two reasons: so a writing
-session can use a style's exact voice, and so `--style` can be validated against
-what exists.
+A style defines the writing voice, system prompt, and detail level. Styles are
+stored in the `ai_styles` table and managed on the app's `/prompts` page
+(风格管理). `wrp` reads them so a writing session can use the style's voice and
+validate `--style` against the available keys. The JSON may include historical
+`temperature` for compatibility. Set the active model temperature in AI Settings.
 
 ```bash
 wrp styles list

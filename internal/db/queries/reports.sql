@@ -35,13 +35,19 @@ LIMIT 1;
 
 -- name: UpdateReportTitleForReportRoutes :one
 UPDATE reports
-SET title = ?, updated_at = ?
-WHERE id = ?
+SET title = COALESCE(NULLIF(CAST(sqlc.arg('title') AS TEXT), ''), title), updated_at = sqlc.arg('updated_at')
+WHERE id = sqlc.arg('id')
 RETURNING *;
 
 -- name: UpdateReportContentForReportRoutes :one
 UPDATE reports
 SET content = ?, updated_at = ?
+WHERE id = ?
+RETURNING *;
+
+-- name: UpdateReportLegacyFinal :one
+UPDATE reports
+SET content = ?, updated_at = ?, legacy_final_revision = legacy_final_revision + 1
 WHERE id = ?
 RETURNING *;
 
@@ -54,36 +60,43 @@ DELETE FROM reports WHERE id = ?;
 -- name: ListReportVariantsForReportRoutes :many
 SELECT id, report_id, variant, source_draft, final_content, final_status, template_id, template_name,
        template_content, CAST(structure_completeness_rule AS BLOB) AS structure_completeness_rule,
-       ai_style, accepted_proposal_id, source_revision, created_at, updated_at
+       ai_style, accepted_proposal_id, agent_proposal_id, source_revision, final_revision, created_at, updated_at
 FROM report_variants
 WHERE (sqlc.arg('id_filter') = 0 OR id = sqlc.arg('id'))
   AND (sqlc.arg('report_filter') = 0 OR report_id = sqlc.arg('report_id'));
 
 -- name: InsertReportVariantForReportRoutes :one
-INSERT INTO report_variants (report_id, variant, source_draft, final_status, source_revision, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?)
+INSERT INTO report_variants (report_id, variant, source_draft, final_content, final_status, source_revision, final_revision, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING id;
 
 -- regenerate-source rewrites the draft/revision and marks a stale final.
 -- name: UpdateReportVariantSourceForReportRoutes :exec
 UPDATE report_variants
-SET source_draft = ?, source_revision = ?, final_status = ?, updated_at = ?
-WHERE id = ?;
+SET source_draft = sqlc.arg('source_draft'),
+    source_revision = sqlc.arg('source_revision'),
+    final_revision = sqlc.arg('final_revision'),
+    final_status = sqlc.arg('final_status'),
+    updated_at = sqlc.arg('updated_at')
+WHERE id = sqlc.arg('id');
 
--- PUT final's dynamic drizzle set(): the template snapshot columns and ai_style
--- are only rewritten when the route resolved them (absent keys keep the stored
--- value), hence COALESCE(narg). final_content/final_status/updated_at always
--- are. structure_completeness_rule is deliberately never written (ADR-0021).
--- name: UpdateReportVariantFinalForReportRoutes :exec
+-- A final write advances the revision even if the submitted content is unchanged.
+-- Omitted template, style, and proposal fields keep their existing values.
+-- name: WriteReportVariantFinal :one
 UPDATE report_variants
 SET final_content = sqlc.arg('final_content'),
     final_status = 'current',
+    final_revision = final_revision + 1,
     updated_at = sqlc.arg('updated_at'),
     template_id = COALESCE(sqlc.narg('template_id'), template_id),
     template_name = COALESCE(sqlc.narg('template_name'), template_name),
     template_content = COALESCE(sqlc.narg('template_content'), template_content),
-    ai_style = COALESCE(sqlc.narg('ai_style'), ai_style)
-WHERE id = sqlc.arg('id');
+    ai_style = COALESCE(sqlc.narg('ai_style'), ai_style),
+    accepted_proposal_id = COALESCE(sqlc.narg('accepted_proposal_id'), accepted_proposal_id),
+    agent_proposal_id = CASE WHEN sqlc.narg('accepted_proposal_id') IS NOT NULL THEN NULL
+        ELSE COALESCE(sqlc.narg('agent_proposal_id'), agent_proposal_id) END
+WHERE id = sqlc.arg('id')
+RETURNING final_revision;
 
 -- name: DeleteReportVariantsByReportForReportRoutes :exec
 DELETE FROM report_variants WHERE report_id = ?;
@@ -243,3 +256,42 @@ SELECT id, session_id, tool_name, CAST(parameters AS BLOB) AS parameters, called
 FROM generation_query_snapshots
 WHERE session_id = ?
 ORDER BY id ASC;
+
+-- name: ListReportDeletionDependencies :many
+SELECT kind, dependency_id, state FROM (
+  SELECT 'annotation' AS kind, report_annotations.id AS dependency_id, CAST(report_annotations.revision AS TEXT) AS state
+  FROM report_annotations
+  WHERE report_annotations.variant_id IN (
+    SELECT report_annotation_counters.variant_id FROM report_annotation_counters
+    WHERE report_annotation_counters.report_id = sqlc.arg('report_id')
+  )
+  UNION ALL
+  SELECT 'annotation_counter', report_annotation_counters.variant_id, CAST(report_annotation_counters.last_number AS TEXT)
+  FROM report_annotation_counters WHERE report_annotation_counters.report_id = sqlc.arg('report_id')
+  UNION ALL
+  SELECT 'generation_session', generation_sessions.id, CAST(generation_sessions.updated_at AS TEXT) || ':' || generation_sessions.status
+  FROM generation_sessions WHERE generation_sessions.report_id = sqlc.arg('report_id')
+  UNION ALL
+  SELECT 'generation_turn', generation_turns.id, generation_turns.status
+  FROM generation_turns JOIN generation_sessions ON generation_sessions.id = generation_turns.session_id
+  WHERE generation_sessions.report_id = sqlc.arg('report_id')
+  UNION ALL
+  SELECT 'generation_proposal', generation_proposals.id, generation_proposals.status
+  FROM generation_proposals JOIN generation_sessions ON generation_sessions.id = generation_proposals.session_id
+  WHERE generation_sessions.report_id = sqlc.arg('report_id')
+  UNION ALL
+  SELECT 'generation_message', generation_message_parts.id, ''
+  FROM generation_message_parts JOIN generation_sessions ON generation_sessions.id = generation_message_parts.session_id
+  WHERE generation_sessions.report_id = sqlc.arg('report_id')
+  UNION ALL
+  SELECT 'generation_override', generation_plan_overrides.id, ''
+  FROM generation_plan_overrides JOIN generation_sessions ON generation_sessions.id = generation_plan_overrides.session_id
+  WHERE generation_sessions.report_id = sqlc.arg('report_id')
+  UNION ALL
+  SELECT 'generation_judgment', generation_plan_judgments.id, ''
+  FROM generation_plan_judgments JOIN generation_sessions ON generation_sessions.id = generation_plan_judgments.session_id
+  WHERE generation_sessions.report_id = sqlc.arg('report_id')
+  UNION ALL
+  SELECT 'source_snapshot', report_event_snapshots.id, ''
+  FROM report_event_snapshots WHERE report_event_snapshots.report_id = sqlc.arg('report_id')
+) ORDER BY kind, dependency_id;

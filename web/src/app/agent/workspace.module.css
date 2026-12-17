@@ -1,0 +1,425 @@
+.workspace {
+  min-width: 0;
+  padding: clamp(1rem, 3vw, 2.5rem);
+  color: var(--wr-ink);
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+
+.header h1 {
+  margin: 0;
+  font-size: clamp(1.5rem, 2.4vw, 2.125rem);
+  font-weight: 500;
+}
+
+.sessions {
+  display: grid;
+  gap: .5rem;
+  margin-bottom: 1rem;
+}
+
+.filters,
+.sessionLinks,
+.sessionActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .375rem;
+}
+
+.sessions a {
+  display: block;
+  max-width: min(100%, 17rem);
+  padding: .375rem .625rem;
+  border: 1px solid var(--wr-line);
+  border-radius: .375rem;
+  color: var(--wr-secondary);
+  background: var(--wr-paper);
+  font-size: .8125rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sessions a[aria-current='page'] {
+  border-color: var(--wr-cobalt);
+  color: var(--wr-cobalt-dark);
+}
+
+.layout {
+  --wr-rail-min: 19rem;
+  gap: 1rem;
+}
+
+.conversation,
+.reads,
+.empty {
+  min-width: 0;
+  padding: clamp(.875rem, 2vw, 1.5rem);
+  border: 1px solid var(--wr-line);
+  border-radius: .5rem;
+  background: var(--wr-paper);
+}
+
+.conversation {
+  display: grid;
+  align-content: start;
+  gap: 1rem;
+}
+
+.sessionHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+}
+
+.sessionHeader h2 {
+  font-size: 1rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.sessionForm {
+  display: grid;
+  gap: .75rem;
+}
+
+.transcript {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+}
+
+.transcript:empty {
+  display: none;
+}
+
+.turn {
+  display: grid;
+  gap: .75rem;
+  min-width: 0;
+}
+
+.user,
+.answer {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.user {
+  padding: .75rem 1rem;
+  border-radius: .375rem;
+  background: var(--wr-ice);
+}
+
+.user p {
+  white-space: pre-wrap;
+}
+
+.answer {
+  padding: .5rem 1rem;
+}
+
+.user h3,
+.answer > h3:first-child {
+  font-size: .75rem;
+  font-weight: 600;
+  color: var(--wr-secondary);
+  margin: 0 0 .375rem;
+}
+
+.answer :is(p, pre, table, ul, ol) + :is(p, pre, table, ul, ol) {
+  margin-top: .625rem;
+}
+
+.answer :is(ul, ol) {
+  padding-inline-start: 1.25rem;
+}
+
+.answer ul { list-style: disc; }
+.answer ol { list-style: decimal; }
+.answer pre { overflow-x: auto; }
+
+.answer a,
+.receipt a {
+  color: var(--wr-cobalt-dark);
+  text-decoration: underline;
+}
+
+.composer {
+  display: grid;
+  gap: .5rem;
+}
+
+.composer label {
+  font-size: .875rem;
+  font-weight: 500;
+}
+
+.composer textarea {
+  resize: vertical;
+}
+
+.composerActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: .5rem;
+  flex-wrap: wrap;
+}
+
+.reads {
+  align-self: start;
+}
+
+.reads h2 {
+  font-size: .9375rem;
+  font-weight: 600;
+  margin: 0 0 .75rem;
+}
+
+.receipt {
+  border-top: 1px solid var(--wr-line);
+  padding-block: .625rem;
+  font-size: .8125rem;
+  overflow-wrap: anywhere;
+}
+
+.receipt summary { cursor: pointer; }
+.receipt summary span + span { margin-left: .5rem; color: var(--wr-secondary); }
+
+.receipt dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: .25rem .75rem;
+  margin-block: .75rem;
+}
+
+.receipt dt,
+.evidence,
+.status {
+  color: var(--wr-secondary);
+}
+
+.receipt li {
+  padding: .625rem 0;
+  border-top: 1px solid var(--wr-line);
+}
+
+.receipt p { white-space: pre-wrap; }
+
+.evidence,
+.status {
+  font-size: .8125rem;
+}
+
+.error {
+  color: var(--wr-red);
+  font-size: .875rem;
+}
+
+@media (max-width: 960px) {
+  .reads { margin-top: 1rem; }
+}
+
+.reasoningPicker,
+.turnModel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .375rem .75rem;
+}
+
+.reasoningPicker {
+  margin-inline-end: auto;
+}
+
+.reasoningPicker select {
+  border: 1px solid var(--wr-line);
+  border-radius: .375rem;
+  background: var(--wr-paper);
+  color: var(--wr-ink);
+  padding: .25rem .5rem;
+  font-size: .8125rem;
+  max-width: 100%;
+}
+
+.turnModel,
+.turnSkill {
+  padding-inline: 1rem;
+  color: var(--wr-secondary);
+  font-size: .8125rem;
+  overflow-wrap: anywhere;
+}
+
+.turnModel p {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.turnSkill summary {
+  cursor: pointer;
+}
+
+.turnSkill p {
+  margin-block: .5rem;
+}
+
+.writeReceipts {
+  margin-top: 1.25rem;
+}
+
+.writeReceipt {
+  display: grid;
+  justify-items: start;
+  gap: .5rem;
+}
+
+.writeReceipt h3 {
+  font-size: .8125rem;
+  font-weight: 600;
+}
+
+.pending {
+  display: grid;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.pending > button {
+  justify-self: start;
+}
+
+.changeActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+.changeActions label {
+  display: flex;
+  gap: 0.375rem;
+  align-items: center;
+  margin-right: auto;
+}
+
+.receipt .changeDiff {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.5rem;
+}
+
+.changeDiff dd {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.changeDiff ins,
+.changeDiff del {
+  padding: 0.25rem 0.375rem;
+  border-radius: 0.25rem;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.changeDiff ins {
+  background: color-mix(in srgb, var(--primary) 14%, transparent);
+  text-decoration: none;
+}
+
+.changeDiff del {
+  background: color-mix(in srgb, var(--destructive) 12%, transparent);
+}
+
+.changeHistory > summary {
+  cursor: pointer;
+}
+
+.changeHistory > .receipt {
+  margin-top: 0.5rem;
+}
+
+.readResult {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.sourceLink {
+  color: var(--wr-cobalt-dark);
+  font-size: .8125rem;
+  text-decoration: underline;
+  text-underline-offset: .18em;
+}
+
+.dock {
+  position: fixed;
+  z-index: 30;
+  inset-inline-end: 1rem;
+  inset-block-end: max(1rem, env(safe-area-inset-bottom));
+  color: var(--wr-ink);
+}
+
+.dockLauncher,
+.dockPanel {
+  box-shadow: 0 .25rem 1.5rem color-mix(in srgb, var(--wr-ink) 18%, transparent);
+}
+
+.dockPanel {
+  width: min(27rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - 2rem);
+  border: 1px solid var(--wr-line);
+  border-radius: .625rem;
+  background: var(--wr-paper);
+  overflow: hidden;
+}
+
+.dockHeader {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .5rem;
+  padding: .5rem .75rem;
+  border-bottom: 1px solid var(--wr-line);
+}
+
+.dockHeader h2 {
+  font-size: .875rem;
+  font-weight: 600;
+  margin-inline-end: auto;
+}
+
+.dockPanel .dockLayout {
+  display: block;
+}
+
+.dockLayout .conversation {
+  display: flex;
+  flex-direction: column;
+  gap: .625rem;
+  max-height: min(48dvh, 23rem);
+  padding: .75rem;
+  border: 0;
+  border-radius: 0;
+  overflow: auto;
+}
+
+.dockLayout .transcript {
+  overflow: auto;
+  min-height: 0;
+}
+
+.dockLayout .composer {
+  flex-shrink: 0;
+}
+
+.dockLayout .composer textarea {
+  max-height: 9rem;
+}

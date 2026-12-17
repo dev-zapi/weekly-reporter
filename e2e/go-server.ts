@@ -1,7 +1,8 @@
 import path from 'node:path'
 
 /**
- * e2e 的常驻 server：Go 单二进制（bin/wr）。cutover 后唯一实现——
+ * e2e 的常驻 server：Go 单二进制（bin/wr）。普通套件也构建 bin/wr-rollback，
+ * 由各测试单独启动以验证旧生成入口。Go 切换后——
  * next-server.ts 已删除（蓝图 §7 cutover：e2e 永久指向 Go）。
  *
  * 命令只做三件事，不引额外状态：
@@ -28,12 +29,15 @@ export function goWebServerTimeout(): number {
   return 2 * 60 * 1000
 }
 
-export function goWebServerCommand(port: number): string {
+export function goWebServerCommand(port: number, buildRollback = false): string {
   const root = path.resolve(__dirname, '..')
   const wr = path.join(root, 'bin', 'wr')
   const env = `PORT=${port} HOSTNAME=127.0.0.1 `
-  return `make -C ${root} build && ${env}${wr} db migrate && ${env}${wr} serve`
+  const rollback = buildRollback ? `make -C ${root} build-rollback && ` : ''
+  return `${rollback}make -C ${root} build && ${env}${wr} db migrate && ${env}${wr} serve`
 }
 
 /** Worker fixture（app-fixture / legacy-migration）也直接用这个二进制。 */
 export const wrBin = path.resolve(__dirname, '..', 'bin', 'wr')
+
+export const wrRollbackBin = path.resolve(__dirname, '..', 'bin', 'wr-rollback')

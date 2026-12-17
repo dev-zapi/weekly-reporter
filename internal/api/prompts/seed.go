@@ -40,32 +40,8 @@ func (s *Seeder) Ensure(ctx context.Context, queries *db.Queries) {
 
 	now := time.Now().Unix()
 
-	// Seed AI styles if empty（styles 的 count 查询失败只记录，不阻断请求）。
-	// 四条内置风格的数据（含完整 systemPrompt）只有一份：internal/api/aiseed，
-	// 本域与 /api/ai/* 的 one-shot 域共用，插入策略各自保留。
-	if count, err := queries.CountAIStylesForPromptRoutes(ctx); err != nil {
+	if err := aiseed.EnsureStyles(ctx, queries); err != nil {
 		log.Printf("[seed] Failed to seed ai_styles: %v", err)
-	} else if count == 0 {
-		for _, style := range aiseed.Styles {
-			isDefault := int64(0)
-			if style.IsDefault {
-				isDefault = 1
-			}
-			if _, err := queries.InsertAIStyleForPromptRoutes(ctx, db.InsertAIStyleForPromptRoutesParams{
-				Key:            style.Key,
-				Label:          style.Label,
-				SystemPrompt:   style.SystemPrompt,
-				Temperature:    style.Temperature,
-				DetailLevel:    nil,
-				ResultOriented: nil,
-				IsDefault:      isDefault,
-				CreatedAt:      now,
-				UpdatedAt:      now,
-			}); err != nil {
-				log.Printf("[seed] Failed to seed ai_styles: %v", err)
-				break
-			}
-		}
 	}
 
 	// Seed system prompts if missing（逐个 key 判断，缺哪个补哪个）。
@@ -122,15 +98,8 @@ var builtinSystemPrompts = []builtinSystemPrompt{
 如果内容很好，返回空数组 []。`,
 	},
 	{
-		key:   "generate",
-		label: "终版生成",
-		promptText: `你是周报终版生成助手。请严格依据原稿中的事实，按照模板要求输出 Markdown 周报。
-
-规则：
-- 只处理当前受众版本提供的原稿，不得引入其他版本的信息。
-- 可以重组、合并、概括和补全表达，但不得虚构项目、数字、结果、时间或计划。
-- 模板是格式规范，不要输出模板占位符、解释文字或代码围栏。
-- 原稿没有事实支撑的章节请省略，或明确写出暂无内容。
-- 只返回终版 Markdown 正文。`,
+		key:        "generate",
+		label:      "终版生成",
+		promptText: builtinGeneratePrompt,
 	},
 }

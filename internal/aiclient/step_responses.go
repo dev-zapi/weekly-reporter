@@ -33,8 +33,8 @@ type responsesStepProvider struct {
 	prevID string
 	// baseItems 是首步的 system + transcript（items 回放时每步都要重发）。
 	baseItems []json.RawMessage
-	// replayItems 是上一步 response.completed 里的 output items 原始 JSON，
-	// 仅在 ReplayOutputItems 打开时用于回放。
+	// replayItems holds the completed calls and paired outputs for every
+	// previous step when replay is enabled.
 	replayItems []json.RawMessage
 }
 
@@ -71,9 +71,13 @@ func (p *responsesStepProvider) RunStep(ctx context.Context, req StepRequest, em
 			return next(r)
 		}),
 	}, traceRequestOptions(ctx)...)
-	if _, isNull := temperatureJSON(req.Temperature); isNull && !isOpenAIReasoningModel(p.cfg.Model) {
+	if _, isNull := temperatureJSON(req.Temperature); isNull && !req.OmitTemperature && req.ReasoningEffort == "" && !isOpenAIReasoningModel(p.cfg.Model) {
 		// JSON.stringify(NaN) === null：保持与 AI SDK 相同的 body 形状。
 		options = append(options, option.WithJSONSet("temperature", nil))
+	}
+
+	for key, value := range ReasoningFields(ProtocolOpenAI, req.ReasoningEffort) {
+		options = append(options, option.WithJSONSet(key, value))
 	}
 
 	client := openai.NewClient(options...)
@@ -83,6 +87,7 @@ func (p *responsesStepProvider) RunStep(ctx context.Context, req StepRequest, em
 	result := &StepResult{}
 	pending := map[string]*pendingToolCall{}
 	var order []string // item_id 的首次出现顺序
+	var stepItems []json.RawMessage
 
 	complete := func(itemID string) error {
 		call := pending[itemID]
@@ -173,8 +178,7 @@ func (p *responsesStepProvider) RunStep(ctx context.Context, req StepRequest, em
 				result.ResponseID = completed.Response.ID
 			}
 			if p.opts.ReplayOutputItems {
-				// 回放模式下每步的 assistant 输出都要累积（多步循环里不能只留最后一步）。
-				p.replayItems = append(p.replayItems, outputItemsRaw(event.RawJSON())...)
+				stepItems = outputItemsRaw(event.RawJSON())
 			}
 			// 兜底：流事件从未surface 的 function call（三路之一）。
 			for _, item := range completed.Response.Output {
@@ -220,6 +224,12 @@ func (p *responsesStepProvider) RunStep(ctx context.Context, req StepRequest, em
 		}
 	}
 
+	if p.opts.ReplayOutputItems {
+		for _, output := range req.FunctionOutputs {
+			p.replayItems = append(p.replayItems, responsesFunctionOutputRaw(output))
+		}
+		p.replayItems = append(p.replayItems, stepItems...)
+	}
 	p.step++
 	p.prevID = result.ResponseID
 	return result, nil
@@ -242,7 +252,7 @@ func (p *responsesStepProvider) buildRequest(req StepRequest) (responses.Respons
 	}
 	reasoning := isOpenAIReasoningModel(p.cfg.Model)
 	if !reasoning {
-		if value, isNull := temperatureJSON(req.Temperature); !isNull {
+		if value, isNull := temperatureJSON(req.Temperature); !isNull && !req.OmitTemperature && req.ReasoningEffort == "" {
 			body.Temperature = param.NewOpt(value.(float64))
 		}
 	}
@@ -285,11 +295,7 @@ func (p *responsesStepProvider) buildRequest(req StepRequest) (responses.Respons
 			items = append(items, param.Override[responses.ResponseInputItemUnionParam](item))
 		}
 		for _, output := range req.FunctionOutputs {
-			items = append(items, param.Override[responses.ResponseInputItemUnionParam](json.RawMessage(jsonString(map[string]any{
-				"type":    "function_call_output",
-				"call_id": output.CallID,
-				"output":  output.Output,
-			}))))
+			items = append(items, param.Override[responses.ResponseInputItemUnionParam](responsesFunctionOutputRaw(output)))
 		}
 		body.Input = responses.ResponseNewParamsInputUnion{OfInputItemList: items}
 		return body, nil
@@ -302,11 +308,7 @@ func (p *responsesStepProvider) buildRequest(req StepRequest) (responses.Respons
 	}
 	items := make([]responses.ResponseInputItemUnionParam, 0, len(req.FunctionOutputs))
 	for _, output := range req.FunctionOutputs {
-		items = append(items, param.Override[responses.ResponseInputItemUnionParam](json.RawMessage(jsonString(map[string]any{
-			"type":    "function_call_output",
-			"call_id": output.CallID,
-			"output":  output.Output,
-		}))))
+		items = append(items, param.Override[responses.ResponseInputItemUnionParam](responsesFunctionOutputRaw(output)))
 	}
 	body.Input = responses.ResponseNewParamsInputUnion{OfInputItemList: items}
 	previous := req.PreviousResponseID
@@ -330,9 +332,25 @@ func (p *responsesStepProvider) baseInputItems(req StepRequest) []json.RawMessag
 		})))
 	}
 	for _, message := range req.Messages {
-		items = append(items, responsesMessageRaw(message))
+		if message.Text != "" || len(message.ToolCalls) == 0 {
+			items = append(items, responsesMessageRaw(message))
+		}
+		for _, call := range message.ToolCalls {
+			items = append(items, json.RawMessage(jsonString(map[string]any{
+				"type": "function_call", "call_id": call.ID, "name": call.Name, "arguments": inputOrEmptyObject(call.Input),
+			})))
+		}
+		for _, output := range message.FunctionOutputs {
+			items = append(items, responsesFunctionOutputRaw(output))
+		}
 	}
 	return items
+}
+
+func responsesFunctionOutputRaw(output FunctionOutputItem) json.RawMessage {
+	return json.RawMessage(jsonString(map[string]any{
+		"type": "function_call_output", "call_id": output.CallID, "output": output.Output,
+	}))
 }
 
 // responsesMessageRaw 把一条纯文本 transcript 消息转成 Responses 的 input item JSON。

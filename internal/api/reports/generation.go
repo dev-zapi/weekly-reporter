@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"io"
 	"log"
 	"math"
 	"net/http"
@@ -14,12 +15,13 @@ import (
 
 	"github.com/dev-zapi/weekly-reporter/internal/aiclient"
 	"github.com/dev-zapi/weekly-reporter/internal/api/jsjson"
-	"github.com/dev-zapi/weekly-reporter/internal/api/jsnum"
 	"github.com/dev-zapi/weekly-reporter/internal/api/jsparse"
 	"github.com/dev-zapi/weekly-reporter/internal/api/jsstr"
 	"github.com/dev-zapi/weekly-reporter/internal/api/respond"
 	"github.com/dev-zapi/weekly-reporter/internal/db"
 	"github.com/dev-zapi/weekly-reporter/internal/engine"
+	"github.com/dev-zapi/weekly-reporter/internal/modelconfig"
+	"github.com/dev-zapi/weekly-reporter/internal/reportannotations"
 	reportlib "github.com/dev-zapi/weekly-reporter/internal/reports"
 )
 
@@ -151,11 +153,6 @@ func generateReportHandler(deps Deps) http.HandlerFunc {
 			failGenerate(w, err)
 			return
 		}
-		temperature, ok := jsnum.ParseFloat(style.Temperature)
-		if !ok {
-			temperature = math.NaN()
-		}
-
 		result, err := generateFinalReport(r, deps, generateFinalReportInput{
 			sourceDraft: reportVariant.SourceDraft,
 			template:    template.Content,
@@ -163,7 +160,7 @@ func generateReportHandler(deps Deps) http.HandlerFunc {
 			weekStart:   bundle.Report.WeekStart,
 			weekEnd:     bundle.Report.WeekEnd,
 			stylePrompt: style.SystemPrompt,
-		}, temperature)
+		})
 		if err != nil {
 			failGenerate(w, err)
 			return
@@ -220,24 +217,19 @@ type generateFinalReportResult struct {
 }
 
 // generateFinalReport 复刻 src/lib/ai.ts 的 generateFinalReport（generateObject）。
-func generateFinalReport(r *http.Request, deps Deps, input generateFinalReportInput, temperature float64) (generateFinalReportResult, error) {
+func generateFinalReport(r *http.Request, deps Deps, input generateFinalReportInput) (generateFinalReportResult, error) {
 	systemPrompt, err := loadSystemPrompt(r, deps, "generate")
 	if err != nil {
 		return generateFinalReportResult{}, err
 	}
-	config, err := deps.Queries.GetAIConfigForAI(r.Context())
+	config, err := modelconfig.Current(r.Context(), deps.Queries)
 	if errors.Is(err, sql.ErrNoRows) {
 		return generateFinalReportResult{}, errAINotConfigured
 	}
 	if err != nil {
 		return generateFinalReportResult{}, err
 	}
-	client := aiclient.New(aiclient.Config{
-		Protocol: config.Protocol,
-		BaseURL:  config.ApiUrl,
-		APIKey:   config.ApiKey,
-		Model:    config.Model,
-	})
+	client := aiclient.New(config.Client)
 
 	variantLabel := "个人版"
 	if input.variant == "leadership" {
@@ -267,11 +259,12 @@ func generateFinalReport(r *http.Request, deps Deps, input generateFinalReportIn
 - content：完整的终版 Markdown 正文；“只返回终版 Markdown 正文”的规则仅约束此字段。
 `
 
-	text, err := client.GenerateObject(r.Context(), aiclient.ObjectRequest{
-		Prompt:      prompt,
-		Temperature: temperature,
-		Schema:      json.RawMessage(generateFinalSchema),
-	})
+	temperature := config.Parameters.TemperatureFor(config.Client.Protocol, "")
+	request := aiclient.ObjectRequest{Prompt: prompt, Schema: json.RawMessage(generateFinalSchema), OmitTemperature: temperature == nil}
+	if temperature != nil {
+		request.Temperature = *temperature
+	}
+	text, err := client.GenerateObject(r.Context(), request)
 	if err != nil {
 		return generateFinalReportResult{}, err
 	}
@@ -410,9 +403,10 @@ func stopTurnHandler(deps Deps, generator *engine.Engine) http.HandlerFunc {
 // ---- POST …/proposals/{proposalId}/accept ----/
 
 type acceptProposalResult struct {
-	Session  generationSessionJSON  `json:"session"`
-	Proposal generationProposalJSON `json:"proposal"`
-	Variant  reportlib.VariantJSON  `json:"variant"`
+	Session          generationSessionJSON    `json:"session"`
+	Proposal         generationProposalJSON   `json:"proposal"`
+	Variant          reportlib.VariantJSON    `json:"variant"`
+	AnnotationImpact reportannotations.Impact `json:"annotationImpact"`
 }
 
 func acceptProposalHandler(deps Deps) http.HandlerFunc {
@@ -425,8 +419,24 @@ func acceptProposalHandler(deps Deps) http.HandlerFunc {
 			return
 		}
 
-		result, err := acceptGenerationProposal(r.Context(), deps, reportID, sessionID, proposalID)
+		var request struct {
+			ExpectedFinalRevision *int64 `json:"expectedFinalRevision"`
+		}
+		err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4000)).Decode(&request)
+		if (err != nil && !errors.Is(err, io.EOF)) ||
+			(request.ExpectedFinalRevision != nil && (*request.ExpectedFinalRevision < 0 || *request.ExpectedFinalRevision > 1<<53-1)) {
+			respond.Error(w, http.StatusBadRequest, "expectedFinalRevision must be a nonnegative integer", "INVALID_INPUT")
+			return
+		}
+		result, err := acceptGenerationProposal(r.Context(), deps, reportID, sessionID, proposalID, request.ExpectedFinalRevision)
 		if err != nil {
+			if errors.Is(err, reportlib.ErrSourceRevisionConflict) {
+				respond.Error(w, http.StatusConflict, "The source draft changed; start a new session from the latest draft", "SOURCE_REVISION_CONFLICT")
+				return
+			}
+			if writeFinalScopeError(w, err) {
+				return
+			}
 			failEngineOr(w, err, "accept generation proposal error", "保存候选终版失败", "ACCEPT_PROPOSAL_ERROR")
 			return
 		}
@@ -435,9 +445,9 @@ func acceptProposalHandler(deps Deps) http.HandlerFunc {
 }
 
 // acceptGenerationProposal 复刻 service.ts 的 acceptGenerationProposal 事务。
-func acceptGenerationProposal(ctx context.Context, deps Deps, reportID, sessionID, proposalID int64) (*acceptProposalResult, error) {
+func acceptGenerationProposal(ctx context.Context, deps Deps, reportID, sessionID, proposalID int64, expectedFinalRevision *int64) (*acceptProposalResult, error) {
 	var result *acceptProposalResult
-	err := deps.Queries.InTx(ctx, func(tx *db.Queries) error {
+	err := deps.Queries.InImmediateTx(ctx, func(tx *db.Queries) error {
 		session, err := tx.GetGenerationSessionForReportRoutes(ctx, db.GetGenerationSessionForReportRoutesParams{
 			ID:       sessionID,
 			ReportID: reportID,
@@ -462,59 +472,27 @@ func acceptGenerationProposal(ctx context.Context, deps Deps, reportID, sessionI
 			return &generationServiceError{Message: "This proposal has been superseded", Code: "PROPOSAL_SUPERSEDED", Status: http.StatusConflict}
 		}
 
-		variants, err := tx.ListReportVariantsForReportRoutes(ctx, db.ListReportVariantsForReportRoutesParams{
-			IDFilter:     int64(1),
-			ID:           session.ReportVariantID,
-			ReportFilter: int64(0),
+		if proposal.SourceRevision != session.SourceRevision {
+			return reportlib.ErrSourceRevisionConflict
+		}
+		now := nowUnix()
+		content := proposal.Content
+		saved, err := reportlib.SaveFinalInTx(ctx, tx, reportlib.SaveFinalInput{
+			ReportID: reportID, Audience: session.Variant, Content: content, UpdatedAt: now,
+			ExpectedSourceRevision: &session.SourceRevision, ExpectedFinalRevision: expectedFinalRevision,
+			AdoptedVariantID: session.ReportVariantID, LegacyProposalID: &proposal.ID,
+			Template:   &reportlib.TemplateSelection{ID: session.TemplateID, Name: session.TemplateName, Content: session.TemplateContent},
+			AIStyleKey: &session.AiStyleKey,
 		})
 		if err != nil {
 			return err
 		}
-		var currentVariant *db.ListReportVariantsForReportRoutesRow
-		for index := range variants {
-			if variants[index].ID == session.ReportVariantID {
-				currentVariant = &variants[index]
-				break
-			}
-		}
-		if currentVariant == nil ||
-			currentVariant.SourceRevision != session.SourceRevision ||
-			proposal.SourceRevision != session.SourceRevision {
-			return &generationServiceError{
-				Message: "The source draft changed; start a new session from the latest draft",
-				Code:    "SOURCE_REVISION_CONFLICT",
-				Status:  http.StatusConflict,
-			}
-		}
 
-		now := nowUnix()
-		content := proposal.Content
-		if err := tx.UpdateReportVariantAcceptedForGenerationEngine(ctx, db.UpdateReportVariantAcceptedForGenerationEngineParams{
-			FinalContent:       &content,
-			TemplateID:         &session.TemplateID,
-			TemplateName:       &session.TemplateName,
-			TemplateContent:    &session.TemplateContent,
-			AiStyle:            &session.AiStyleKey,
-			AcceptedProposalID: &proposal.ID,
-			UpdatedAt:          now,
-			ID:                 currentVariant.ID,
-		}); err != nil {
-			return err
-		}
 		if err := tx.UpdateGenerationProposalAcceptedForGenerationEngine(ctx, db.UpdateGenerationProposalAcceptedForGenerationEngineParams{
 			AcceptedAt: &now,
 			ID:         proposal.ID,
 		}); err != nil {
 			return err
-		}
-		if session.Variant == "personal" {
-			if _, err := tx.UpdateReportContentForReportRoutes(ctx, db.UpdateReportContentForReportRoutesParams{
-				Content:   content,
-				UpdatedAt: now,
-				ID:        reportID,
-			}); err != nil {
-				return err
-			}
 		}
 		if err := tx.UpdateGenerationSessionBaselineForReportRoutes(ctx, db.UpdateGenerationSessionBaselineForReportRoutesParams{
 			BaselineFinalContent: &content,
@@ -562,30 +540,11 @@ func acceptGenerationProposal(ctx context.Context, deps Deps, reportID, sessionI
 			CreatedAt:       reportlib.ISOStringFromUnix(proposal.CreatedAt),
 			AcceptedAt:      &acceptedAt,
 		}
-		updatedAt := reportlib.ISOStringFromUnix(now)
-		acceptedProposalID := proposal.ID
-		aiStyle := session.AiStyleKey
 		result = &acceptProposalResult{
-			Session:  sessionToJSON(session),
-			Proposal: proposalJSON,
-			Variant: reportlib.VariantJSON{
-				ID:                        currentVariant.ID,
-				ReportID:                  currentVariant.ReportID,
-				Variant:                   currentVariant.Variant,
-				SourceDraft:               currentVariant.SourceDraft,
-				FinalContent:              &content,
-				FinalStatus:               "current",
-				TemplateID:                &session.TemplateID,
-				TemplateName:              &session.TemplateName,
-				TemplateContent:           &session.TemplateContent,
-				StructureCompletenessRule: reportlib.JSONColumn(currentVariant.StructureCompletenessRule),
-				AiStyle:                   &aiStyle,
-				AcceptedProposalID:        &acceptedProposalID,
-				SourceRevision:            currentVariant.SourceRevision,
-				CreatedAt:                 reportlib.ISOStringFromUnix(currentVariant.CreatedAt),
-				UpdatedAt:                 updatedAt,
-			},
+			Session: sessionToJSON(session), Proposal: proposalJSON,
+			Variant: *saved.Variant, AnnotationImpact: saved.AnnotationImpact,
 		}
+
 		return nil
 	})
 	if err != nil {

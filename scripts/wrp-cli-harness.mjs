@@ -38,7 +38,7 @@ const HOST_LEAKS = [
  * Stub weekly-reporter API.
  * `respond(request)` returns `{ status, body }` for a JSON answer,
  * `{ status, raw }` for a non-JSON one (204, HTML error page), or nothing for
- * `200 {}`. Every received request is appended to `requests`.
+ * `200 {}`. An async responder can delay an answer. Each request is saved in `requests`.
  */
 export async function startStubServer(initialRespond) {
   const requests = []
@@ -50,7 +50,7 @@ export async function startStubServer(initialRespond) {
     const request = { method: req.method, url: req.url, headers: req.headers, body }
     requests.push(request)
 
-    const answer = respond(request) ?? {}
+    const answer = await respond(request) ?? {}
     const status = answer.status ?? 200
     res.writeHead(status, { 'Content-Type': 'application/json', ...(answer.headers ?? {}) })
     if (answer.raw !== undefined) res.end(answer.raw)

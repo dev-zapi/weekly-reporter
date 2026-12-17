@@ -202,3 +202,22 @@ WHERE comment_id IN (SELECT id FROM plan_item_comments WHERE plan_item_id = ?);
 
 -- name: DeletePlanItemCommentsByPlanItemID :exec
 DELETE FROM plan_item_comments WHERE plan_item_id = ?;
+
+-- name: ListPlanItemChangeLinks :many
+SELECT 'Child item' AS kind, p.id AS resource_id FROM period_plan_items p WHERE p.parent_item_id = sqlc.arg(id)
+UNION ALL
+SELECT 'Deferral successor', p.id FROM period_plan_items p WHERE p.deferred_from_item_id = sqlc.arg(id)
+UNION ALL
+SELECT 'Comment', c.id FROM plan_item_comments c WHERE c.plan_item_id = sqlc.arg(id)
+UNION ALL
+SELECT 'Fulfillment event', e.event_id FROM event_plan_references e WHERE e.plan_item_id = sqlc.arg(id)
+ORDER BY kind, resource_id;
+
+-- name: MarkAgentPlanItemEdited :exec
+UPDATE agent_write_receipts SET modified = TRUE
+WHERE operation = 'plans.create' AND resource_id = ? AND NOT modified;
+
+-- name: MarkAgentPlanChildrenEdited :exec
+UPDATE agent_write_receipts SET modified = TRUE
+WHERE operation = 'plans.create' AND NOT modified
+  AND resource_id IN (SELECT id FROM period_plan_items child WHERE child.parent_item_id = ?);

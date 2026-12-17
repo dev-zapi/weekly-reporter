@@ -330,6 +330,13 @@ func TestDeleteReportRejectsAcceptedProposal(t *testing.T) {
 	reportID := h.seedReport("报告", "content", "2024-01-08", "2024-01-14", 1705310800)
 	sessionID := h.seedSession(reportID, 0, "personal", "会话", 1, 1700000500)
 	h.seedProposal(sessionID, "accepted", 1, 1700000400)
+	path := "/api/reports/" + itoa(reportID) + "/variants/personal/annotations"
+	if note := h.do(http.MethodPost, path, `{"body":"Preserve the review","anchor":{"blockIndex":0}}`); note.Code != http.StatusCreated {
+		t.Fatalf("create annotation = %d: %s", note.Code, note.Body)
+	}
+	if reply := h.do(http.MethodPost, path+"/A1/replies", `{"body":"Preserve the evidence"}`); reply.Code != http.StatusCreated {
+		t.Fatalf("create reply = %d: %s", reply.Code, reply.Body)
+	}
 
 	rec := h.do(http.MethodDelete, "/api/reports/"+itoa(reportID), "")
 	if rec.Code != http.StatusConflict {
@@ -340,6 +347,11 @@ func TestDeleteReportRejectsAcceptedProposal(t *testing.T) {
 	}
 	if !contains(rec.Body.String(), "Keep the report or archive its sessions first.") {
 		t.Fatalf("body = %s", rec.Body.String())
+	}
+
+	detail := h.do(http.MethodGet, path+"/A1", "")
+	if detail.Code != http.StatusOK || !contains(detail.Body.String(), "Preserve the evidence") {
+		t.Fatalf("annotation after guarded deletion = %d: %s", detail.Code, detail.Body)
 	}
 
 	var count int
