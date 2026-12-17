@@ -36,17 +36,18 @@ describe('plan item display maps', () => {
     expect(PLAN_ITEM_PRIORITY_ORDER).toEqual(['high', 'normal', 'low'])
   })
 
-  it('tints every priority with fixed-light tokens', () => {
+  it('tints every priority with shared theme tokens', () => {
     for (const priority of PERIOD_PLAN_ITEM_PRIORITIES) {
       expect(PLAN_ITEM_PRIORITY_TINTS[priority]).toBeTruthy()
       expect(PLAN_ITEM_PRIORITY_TINTS[priority]).not.toContain('dark:')
     }
   })
 
-  it('keeps every status on the fixed-light palette', () => {
+  it('keeps every status on the shared theme palette', () => {
     for (const status of PERIOD_PLAN_ITEM_STATUSES) {
       expect(PLAN_ITEM_STATUS_COLORS[status]).not.toContain('dark:')
       expect(PLAN_ITEM_STATUS_COLORS[status]).not.toMatch(/\b(rose|sky|amber|blue|red|gray|green)-[0-9]/)
+      expect(PLAN_ITEM_STATUS_COLORS[status]).not.toContain('#')
     }
   })
 })

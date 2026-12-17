@@ -15,17 +15,13 @@ export const PLAN_ITEM_STATUS_LABELS: Record<PeriodPlanItemStatus, string> = {
   deferred: 'Deferred',
 }
 
-/**
- * Fixed-light status tones from DESIGN.md. These badges render inside the
- * Numbered Evidence surfaces, which keep their palette in both themes; no
- * `dark:` variants belong here.
- */
+/** Status tokens share the Numbered Evidence palette across themes. */
 export const PLAN_ITEM_STATUS_COLORS: Record<PeriodPlanItemStatus, string> = {
-  planned: 'rounded-[3px] border-[#c3d0dd] bg-[#eef2f6] text-[#42546a]',
-  in_progress: 'rounded-[3px] border-[#b9cdf0] bg-[#eaf1fd] text-[#214fae]',
-  done: 'rounded-[3px] border-[#b9dcc8] bg-[#e9f5ee] text-[#18794e]',
-  cancelled: 'rounded-[3px] border-[#e4bcbc] bg-[#fff1f1] text-[#a43b3b]',
-  deferred: 'rounded-[3px] border-[#eccf9c] bg-[#fff3dd] text-[#8a4d05]',
+  planned: 'rounded-[3px] border-border bg-muted text-muted-foreground',
+  in_progress: 'rounded-[3px] border-(--wr-cobalt-line) bg-accent text-accent-foreground',
+  done: 'rounded-[3px] border-(--wr-green-line) bg-(--wr-green-bg) text-(--wr-green)',
+  cancelled: 'rounded-[3px] border-(--wr-red-line) bg-(--wr-red-bg) text-(--wr-red)',
+  deferred: 'rounded-[3px] border-(--wr-amber-line) bg-(--wr-amber-bg) text-(--wr-amber)',
 }
 
 export const PLAN_ITEM_STATUS_ORDER = Object.keys(
@@ -60,11 +56,11 @@ export const PLAN_ITEM_PRIORITY_ORDER = Object.keys(
 ) as PeriodPlanItemPriority[]
 
 /**
- * Priority dot tones from the fixed-light palette. The visible priority label
+ * Priority dot tones from the workbench palette. The visible priority label
  * carries the meaning; the dot is a secondary cue, never the only signal.
  */
 export const PLAN_ITEM_PRIORITY_TINTS: Record<PeriodPlanItemPriority, string> = {
-  high: 'bg-[#214fae]',
-  normal: 'bg-[#8fa5bd]',
-  low: 'bg-[#cbd6e2]',
+  high: 'bg-(--wr-cobalt-ink)',
+  normal: 'bg-(--wr-control-line)',
+  low: 'bg-border',
 }

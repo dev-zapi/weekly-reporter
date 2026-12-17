@@ -245,7 +245,7 @@ export function AutoCompleteInput({
                   <CommandItem
                     value={`__create_${fragment}`}
                     onSelect={() => handleSelect(fragment)}
-                    className="text-primary"
+                    className="text-(--wr-cobalt-ink)"
                   >
                     {createLabel(fragment)}
                   </CommandItem>

@@ -180,7 +180,7 @@ export default function AgentWorkspace({ children }: { children: ReactNode }) {
           {!showConversation && <p className={styles.empty}>{list?.sessions.length ? 'Choose a session to continue.' : 'Start a session to query your timeline.'}</p>}
         </>}
         {activePage && !dockOpen && (
-          <Button ref={dockLauncher} className={styles.dockLauncher} aria-label="Open Agent Dock"
+          <Button ref={dockLauncher} aria-label="Open Agent Dock"
             aria-expanded={false} aria-controls="agent-conversation" onClick={() => setDockOpen(true)}>
             <MessageSquare aria-hidden="true" />Agent
           </Button>

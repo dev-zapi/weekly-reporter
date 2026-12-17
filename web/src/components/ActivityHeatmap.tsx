@@ -50,16 +50,6 @@ function getWeekdays(): string[] {
   })
 }
 
-const heatmapColors = [
-  '#e8eef6',
-  '#dbe8f9',
-  '#b9d1f4',
-  '#8fb4ec',
-  '#6695e2',
-  '#3f74d5',
-  '#214fae',
-]
-
 const CELL_SIZE = 10
 const GAP = 2
 const LABEL_COL_WIDTH = 18
@@ -67,15 +57,9 @@ const LABEL_COL_WIDTH = 18
 export function ActivityHeatmap({ data, selectedDate, onDateSelect, error }: ActivityHeatmapProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const [containerWidth, setContainerWidth] = useState(0)
-  // Use a deterministic date for SSR/hydration, then switch to the browser's
-  // current date after mount so timezone boundaries cannot change the markup.
-  const [today, setToday] = useState<Date | null>(null)
+  const [today] = useState(() => new Date())
   const weekdays = getWeekdays()
   const total = useMemo(() => data.reduce((sum, entry) => sum + entry.count, 0), [data])
-
-  useEffect(() => {
-    setToday(new Date())
-  }, [])
 
   useEffect(() => {
     const el = containerRef.current
@@ -91,8 +75,7 @@ export function ActivityHeatmap({ data, selectedDate, onDateSelect, error }: Act
   }, [])
 
   const { weeks, monthLabels } = useMemo(() => {
-    if (!today) return { weeks: [], monthLabels: [] }
-    const effectiveToday = today ? new Date(today) : new Date(0)
+    const effectiveToday = new Date(today)
     effectiveToday.setHours(0, 0, 0, 0)
     const currentMonday = getMonday(effectiveToday)
 
@@ -212,7 +195,7 @@ export function ActivityHeatmap({ data, selectedDate, onDateSelect, error }: Act
                       style={{
                         width: `${CELL_SIZE}px`,
                         height: `${CELL_SIZE}px`,
-                        backgroundColor: heatmapColors[level],
+                        backgroundColor: `var(--color-heatmap-${level})`,
                       }}
                       onClick={() => onDateSelect(date === selectedDate ? null : date)}
                     />

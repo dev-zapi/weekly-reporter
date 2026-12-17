@@ -55,113 +55,129 @@
   --radius-4xl: calc(var(--radius) * 2.6);
 }
 
+/* Numbered Evidence palette. Components and Tailwind utilities share the same roles. */
 :root {
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
-  --radius: 0.625rem;
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.205 0 0);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.97 0 0);
-  --sidebar-accent-foreground: oklch(0.205 0 0);
-  --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
-  /* Heatmap color scale (GitHub-style green) */
-  --color-heatmap-0: oklch(0.95 0.02 110);
-  --color-heatmap-1: oklch(0.85 0.08 142);
-  --color-heatmap-2: oklch(0.75 0.12 142);
-  --color-heatmap-3: oklch(0.65 0.16 142);
-  --color-heatmap-4: oklch(0.55 0.18 142);
-  --color-heatmap-5: oklch(0.45 0.20 142);
-  --color-heatmap-6: oklch(0.35 0.22 142);
-}
-
-.dark {
-  --background: oklch(0.145 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.269 0 0);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
-  --accent-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
-  --sidebar: oklch(0.205 0 0);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.269 0 0);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.556 0 0);
-  /* Heatmap color scale — dark mode (GitHub-style green) */
-  --color-heatmap-0: oklch(0.25 0.02 142);
-  --color-heatmap-1: oklch(0.33 0.06 142);
-  --color-heatmap-2: oklch(0.42 0.10 142);
-  --color-heatmap-3: oklch(0.50 0.14 142);
-  --color-heatmap-4: oklch(0.58 0.16 142);
-  --color-heatmap-5: oklch(0.67 0.18 142);
-  --color-heatmap-6: oklch(0.75 0.20 142);
-}
-
-:root {
-  /* Numbered Evidence shell tokens (see DESIGN.md). */
+  color-scheme: light;
   --wr-navy: #14273d;
   --wr-navy-deep: #0d1b2c;
   --wr-cobalt: #2f66d0;
   --wr-cobalt-dark: #214fae;
-  --wr-ice: #edf3f8;
+  --wr-cobalt-ink: var(--wr-cobalt-dark);
+  --wr-cobalt-wash: #e9f0fd;
+  --wr-cobalt-line: #b9cdf0;
   --wr-frame-ground: #e2ebf4;
   --wr-paper: #fafcfe;
+  --wr-surface: #ffffff;
+  --wr-ice: #edf3f8;
+  --wr-muted: #eef2f6;
+  --wr-disabled: #d4deea;
+  --wr-heading: var(--wr-navy);
   --wr-ink: #172537;
+  --wr-document-ink: #26384d;
   --wr-secondary: #52647a;
   --wr-line: #cbd6e2;
+  --wr-control-line: #aebed0;
   --wr-focus: #74a2fa;
+  --wr-caret: var(--wr-cobalt);
+  --wr-selection: #bcd3fa;
+  --wr-selection-ink: #0d1b2c;
+  --wr-green: #18794e;
+  --wr-green-bg: #e9f5ee;
+  --wr-green-line: #a9d4ba;
+  --wr-amber: #8a4d05;
+  --wr-amber-bg: #fff3dd;
+  --wr-amber-line: #e6c892;
+  --wr-red: #a43b3b;
+  --wr-red-bg: #fff1f1;
+  --wr-red-line: #dca6a6;
 
-  /* body-cap rail (ADR 0033): the primary workbench body stops at a readable
-     measure and the flexible rail keeps at least its minimum, taking the rest. */
+  --background: var(--wr-paper);
+  --foreground: var(--wr-ink);
+  --card: var(--wr-surface);
+  --card-foreground: var(--wr-ink);
+  --popover: var(--wr-surface);
+  --popover-foreground: var(--wr-ink);
+  --primary: var(--wr-cobalt);
+  --primary-foreground: #ffffff;
+  --secondary: var(--wr-ice);
+  --secondary-foreground: var(--wr-heading);
+  --muted: var(--wr-muted);
+  --muted-foreground: var(--wr-secondary);
+  --accent: var(--wr-cobalt-wash);
+  --accent-foreground: var(--wr-cobalt-ink);
+  --destructive: var(--wr-red);
+  --border: var(--wr-line);
+  --input: var(--wr-control-line);
+  --ring: var(--wr-focus);
+  --chart-1: oklch(0.87 0 0);
+  --chart-2: oklch(0.556 0 0);
+  --chart-3: oklch(0.439 0 0);
+  --chart-4: oklch(0.371 0 0);
+  --chart-5: oklch(0.269 0 0);
+  --radius: 0.375rem;
+  --sidebar: var(--wr-navy-deep);
+  --sidebar-foreground: #eaf1f8;
+  --sidebar-primary: var(--wr-cobalt);
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #203b58;
+  --sidebar-accent-foreground: #ffffff;
+  --sidebar-border: #35506f;
+  --sidebar-ring: var(--wr-focus);
+
+  --color-heatmap-0: #e8eef6;
+  --color-heatmap-1: #dbe8f9;
+  --color-heatmap-2: #b9d1f4;
+  --color-heatmap-3: #8fb4ec;
+  --color-heatmap-4: #6695e2;
+  --color-heatmap-5: #3f74d5;
+  --color-heatmap-6: #214fae;
+
+  /* Body-cap rail (ADR 0033). */
   --wr-body-max: 1000px;
   --wr-rail-min: 380px;
 
-  /* Next self-hosted Geist is the single UI family; Settings may override. */
+  /* Settings may override the shared Geist families. */
   --font-ui: var(--font-geist-sans), "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif;
   --font-editor: var(--font-geist-sans), "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif;
+}
+
+:root.dark {
+  color-scheme: dark;
+  --wr-navy: #223955;
+  --wr-cobalt-ink: #a3c5ff;
+  --wr-caret: var(--wr-cobalt-ink);
+  --wr-cobalt-wash: #263e61;
+  --wr-cobalt-line: #526f9a;
+  --wr-frame-ground: #0b1522;
+  --wr-paper: #131f2f;
+  --wr-surface: #1b2c40;
+  --wr-ice: #19293b;
+  --wr-muted: #24364a;
+  --wr-disabled: #2b3d51;
+  --wr-heading: #f0f5fc;
+  --wr-ink: #e3ebf6;
+  --wr-document-ink: #d5e1ef;
+  --wr-secondary: #aebfd2;
+  --wr-line: #354b63;
+  --wr-control-line: #617a94;
+  --wr-focus: #91b6ff;
+  --wr-green: #92dcb4;
+  --wr-green-bg: #1a3b35;
+  --wr-green-line: #487963;
+  --wr-amber: #ffd196;
+  --wr-amber-bg: #403121;
+  --wr-amber-line: #896540;
+  --wr-red: #ffb1b5;
+  --wr-red-bg: #442b36;
+  --wr-red-line: #975861;
+
+  --color-heatmap-0: #25394f;
+  --color-heatmap-1: #294775;
+  --color-heatmap-2: #315a92;
+  --color-heatmap-3: #3b6eb1;
+  --color-heatmap-4: #5185ce;
+  --color-heatmap-5: #75a4e8;
+  --color-heatmap-6: #a3c5ff;
 }
 
 @layer base {
@@ -172,11 +188,19 @@
   html {
     @apply font-sans;
   }
+
+  * {
+    @apply border-border outline-ring/50;
+  }
 }
 
-/* 无 layer - 优先级高于所有 @layer，确保不被第三方 CSS 覆盖 */
-* {
-  @apply border-border outline-ring/50;
+::selection {
+  color: var(--wr-selection-ink);
+  background: var(--wr-selection);
+}
+
+:where(input, textarea, [contenteditable="true"]) {
+  caret-color: var(--wr-caret);
 }
 
 /* Solid equivalents of the translucent table row tints.
@@ -190,15 +214,12 @@
 }
 
 @utility bg-error-row-solid {
-  background-color: color-mix(in oklch, var(--color-red-50) 30%, var(--background));
-  &:is(.dark *) {
-    background-color: color-mix(in oklch, var(--color-red-950) 10%, var(--background));
-  }
+  background-color: color-mix(in oklch, var(--wr-red-bg) 40%, var(--background));
 }
 
 /* Report markdown prose styles */
 .prose-report {
-  color: #d4d4d4;
+  color: var(--wr-document-ink);
   font-size: 15px;
   line-height: 1.9;
 }
@@ -208,8 +229,8 @@
   font-weight: 600;
   margin: 26px 0 12px;
   padding-bottom: 8px;
-  border-bottom: 1px solid #1c1c1c;
-  color: #fafafa;
+  border-bottom: 1px solid var(--border);
+  color: var(--wr-heading);
 }
 
 .prose-report h2:first-child {
@@ -235,7 +256,7 @@
   width: 5px;
   height: 5px;
   border-radius: 50%;
-  background: #737373;
+  background: var(--wr-secondary);
 }
 
 .prose-report p {
@@ -246,9 +267,7 @@
   margin-top: 1em;
 }
 
-/* Read-only previews sit on a light workbench panel rather than the dark
-   surface .prose-report was originally tuned for. Restore theme-aware ink and
-   let long unbroken tokens wrap inside the panel instead of panning the page. */
+/* Keep long unbroken tokens inside the preview panel. */
 .read-only-prose {
   min-width: 0;
   overflow-wrap: anywhere;

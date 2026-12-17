@@ -1,32 +1,9 @@
 /* B direction: command index + prompt document + actions/generation record. */
 .page {
-  --lc-navy: var(--wr-navy, #14273d);
-  --lc-navy-deep: var(--wr-navy-deep, #0d1b2c);
-  --lc-cobalt: var(--wr-cobalt, #2f66d0);
-  --lc-cobalt-dark: var(--wr-cobalt-dark, #214fae);
-  --lc-ice: var(--wr-ice, #edf3f8);
-  --lc-frame: var(--wr-frame-ground, #e2ebf4);
-  --lc-paper: var(--wr-paper, #fafcfe);
-  --lc-ink: var(--wr-ink, #172537);
-  --lc-secondary: var(--wr-secondary, #52647a);
-  --lc-line: var(--wr-line, #cbd6e2);
-  --lc-focus: var(--wr-focus, #74a2fa);
-  --lc-green: #18794e;
-  --lc-green-bg: #e9f5ee;
-  --lc-red: #a43b3b;
-  --lc-red-bg: #fff1f1;
-  --p-navy: var(--wr-navy, #14273d);
-  --p-cobalt: var(--wr-cobalt, #2f66d0);
-  --p-cobalt-dark: var(--wr-cobalt-dark, #214fae);
-  --p-frame: var(--wr-frame-ground, #e2ebf4);
-  --p-ink: var(--wr-ink, #172537);
-  --p-secondary: var(--wr-secondary, #52647a);
-  --p-line: var(--wr-line, #cbd6e2);
-  --p-focus: var(--wr-focus, #74a2fa);
   min-width: 0;
   min-height: 100dvh;
-  color: var(--p-ink);
-  background: var(--p-frame);
+  color: var(--wr-ink);
+  background: var(--wr-frame-ground);
   font-family: var(--font-ui, var(--font-geist-sans), 'Noto Sans CJK SC', 'Microsoft YaHei', system-ui, sans-serif);
 }
 
@@ -36,17 +13,8 @@
   box-sizing: border-box;
 }
 
-.page ::selection {
-  color: var(--p-navy);
-  background: #bcd3fa;
-}
-
-.page :is(input, textarea) {
-  caret-color: var(--p-cobalt);
-}
-
 .page :is(a, button, input, textarea, select, [tabindex]):focus-visible {
-  outline: 3px solid var(--p-focus);
+  outline: 3px solid var(--wr-focus);
   outline-offset: 3px;
 }
 
@@ -54,8 +22,8 @@
   display: block;
   min-width: 0;
   padding: 26px 20px 64px;
-  background: var(--p-frame);
-  border-left: 1px solid var(--p-line);
+  background: var(--wr-frame-ground);
+  border-left: 1px solid var(--wr-line);
   columns: 2 260px;
   column-gap: 20px;
 }
@@ -66,11 +34,11 @@
 }
 
 .commandTable {
-  background: #ffffff;
-  border-top: 2px solid var(--p-navy);
-  border-right: 1px solid var(--p-line);
-  border-bottom: 1px solid var(--p-line);
-  border-left: 1px solid var(--p-line);
+  background: var(--wr-surface);
+  border-top: 2px solid var(--wr-navy);
+  border-right: 1px solid var(--wr-line);
+  border-bottom: 1px solid var(--wr-line);
+  border-left: 1px solid var(--wr-line);
 }
 
 .commandTableHead,
@@ -84,17 +52,17 @@
   grid-template-columns: 70px minmax(0, 1fr) 130px 38px;
   gap: 12px;
   padding: 9px 8px 9px 14px;
-  color: var(--p-secondary);
-  background: #edf3f8;
-  border-bottom: 1px solid var(--p-line);
+  color: var(--wr-secondary);
+  background: var(--wr-ice);
+  border-bottom: 1px solid var(--wr-line);
   font-size: 10px;
   font-weight: 700;
 }
 
 .commandRow {
   padding: 5px 8px 5px 0;
-  background: #ffffff;
-  border-bottom: 1px solid var(--p-line);
+  background: var(--wr-surface);
+  border-bottom: 1px solid var(--wr-line);
 }
 
 .commandRow:last-child {
@@ -102,12 +70,12 @@
 }
 
 .commandRow:hover {
-  background: #f7fafd;
+  background: var(--wr-paper);
 }
 
 .selectedRow {
-  background: #e9f0fd;
-  box-shadow: inset 0 0 0 1px var(--p-cobalt);
+  background: var(--wr-cobalt-wash);
+  box-shadow: inset 0 0 0 1px var(--wr-cobalt);
 }
 
 .commandRowSelect {
@@ -117,7 +85,7 @@
   align-items: center;
   min-width: 0;
   padding: 10px 0 10px 14px;
-  color: var(--p-ink);
+  color: var(--wr-ink);
   text-align: left;
   background: transparent;
   border: 0;
@@ -147,19 +115,19 @@
 
 .commandRowSelect small,
 .parameterPair small {
-  color: var(--p-secondary);
+  color: var(--wr-secondary);
   font-size: 11px;
   overflow-wrap: anywhere;
 }
 
 .parameterPair b {
-  color: var(--p-navy);
+  color: var(--wr-heading);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
 
 .recordRef {
-  color: var(--p-cobalt-dark);
+  color: var(--wr-cobalt-ink);
   font-size: 12px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
@@ -172,9 +140,9 @@
   width: fit-content;
   min-height: 22px;
   padding: 2px 7px;
-  color: #18794e;
-  background: #e9f5ee;
-  border: 1px solid #a9d4ba;
+  color: var(--wr-green);
+  background: var(--wr-green-bg);
+  border: 1px solid var(--wr-green-line);
   border-radius: 3px;
   font-size: 10px;
   font-weight: 700;
@@ -186,8 +154,8 @@
 .settingsPanel {
   min-width: 0;
   overflow: hidden;
-  background: #ffffff;
-  border: 1px solid var(--p-line);
+  background: var(--wr-surface);
+  border: 1px solid var(--wr-line);
   border-radius: 4px;
 }
 
@@ -204,13 +172,13 @@
   align-items: flex-start;
   justify-content: space-between;
   padding: 18px 18px 15px;
-  background: #edf3f8;
-  border-bottom: 1px solid var(--p-line);
+  background: var(--wr-ice);
+  border-bottom: 1px solid var(--wr-line);
 }
 
 .detailsPanel .panelHeader,
 .settingsPanel .panelHeader {
-  background: #ffffff;
+  background: var(--wr-surface);
 }
 
 .panelHeader > div {
@@ -227,7 +195,7 @@
 }
 
 .charCount {
-  color: var(--p-secondary);
+  color: var(--wr-secondary);
   font-size: 10px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -238,14 +206,14 @@
   min-height: 140px;
   overflow: auto;
   overscroll-behavior: contain;
-  scrollbar-color: var(--p-cobalt) #edf3f8;
+  scrollbar-color: var(--wr-cobalt) var(--wr-ice);
   scrollbar-width: thin;
 }
 
 .promptScroll pre {
   margin: 0;
   padding: 18px;
-  color: var(--p-ink);
+  color: var(--wr-ink);
   font-family: inherit;
   font-size: 13px;
   line-height: 1.75;
@@ -255,9 +223,9 @@
 
 .scrollHint {
   padding: 8px 18px;
-  color: var(--p-secondary);
-  background: #edf3f8;
-  border-top: 1px solid var(--p-line);
+  color: var(--wr-secondary);
+  background: var(--wr-ice);
+  border-top: 1px solid var(--wr-line);
   font-size: 10px;
 }
 
@@ -271,7 +239,7 @@
   grid-template-columns: minmax(92px, 0.8fr) minmax(0, 1.2fr);
   gap: 12px;
   padding: 10px 0;
-  border-bottom: 1px solid #e2ebf4;
+  border-bottom: 1px solid var(--wr-frame-ground);
 }
 
 .detailsList > div:last-child {
@@ -279,7 +247,7 @@
 }
 
 .detailsList dt {
-  color: var(--p-secondary);
+  color: var(--wr-secondary);
   font-size: 11px;
 }
 
@@ -303,7 +271,7 @@
   gap: 7px;
   align-items: center;
   width: fit-content;
-  color: var(--p-cobalt-dark);
+  color: var(--wr-cobalt-ink);
   font-size: 12px;
   font-weight: 600;
   text-decoration: none;
@@ -316,9 +284,9 @@
 
 .emptyRail {
   padding: 22px;
-  color: var(--p-secondary);
-  background: #ffffff;
-  border: 1px dashed #aebed0;
+  color: var(--wr-secondary);
+  background: var(--wr-surface);
+  border: 1px dashed var(--wr-control-line);
   border-radius: 4px;
   font-size: 12px;
   line-height: 1.6;
@@ -356,20 +324,20 @@
   align-items: center;
   justify-content: flex-end;
   padding-top: 18px;
-  border-top: 1px solid var(--p-line);
+  border-top: 1px solid var(--wr-line);
 }
 
 .editorActions > span {
   margin-right: auto;
-  color: var(--p-secondary);
+  color: var(--wr-secondary);
   font-size: 11px;
 }
 
 .editorRail {
   min-width: 0;
   padding: 26px 20px 64px;
-  background: var(--p-frame);
-  border-left: 1px solid var(--p-line);
+  background: var(--wr-frame-ground);
+  border-left: 1px solid var(--wr-line);
 }
 
 .editorRail > * + * {
@@ -392,7 +360,7 @@
 }
 
 .settingsPanel p {
-  color: var(--p-secondary);
+  color: var(--wr-secondary);
   font-size: 11px;
   line-height: 1.6;
 }
@@ -416,9 +384,9 @@
   align-items: center;
   margin-bottom: 20px;
   padding: 12px 14px;
-  color: #8a4d05;
-  background: #fff3dd;
-  border: 1px solid #dfbd80;
+  color: var(--wr-amber);
+  background: var(--wr-amber-bg);
+  border: 1px solid var(--wr-amber-line);
   border-radius: 4px;
 }
 
@@ -433,9 +401,9 @@
 
 .draftNotice button {
   padding: 5px 8px;
-  color: #8a4d05;
+  color: var(--wr-amber);
   background: transparent;
-  border: 1px solid #c38b3c;
+  border: 1px solid var(--wr-amber-line);
   border-radius: 4px;
   font-size: 11px;
   font-weight: 600;
@@ -444,7 +412,7 @@
 
 .fieldHint,
 .draftStatus {
-  color: var(--p-secondary);
+  color: var(--wr-secondary);
   font-size: 11px;
   font-weight: 400;
 }
@@ -453,7 +421,7 @@
   .context,
   .editorRail {
     padding: 20px 20px 48px;
-    border-top: 1px solid var(--p-line);
+    border-top: 1px solid var(--wr-line);
     border-left: 0;
     columns: auto;
   }

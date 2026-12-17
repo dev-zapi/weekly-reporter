@@ -1,0 +1,15 @@
+/* Nord uses OS media queries for code and tables. Both branches use the app palette. */
+.editor :global(.milkdown-theme-nord) {
+  --color-nord10: var(--wr-cobalt-ink);
+  --color-gray-50: var(--wr-ice);
+  --color-gray-100: var(--wr-muted);
+  --color-gray-200: var(--wr-line);
+  --color-gray-600: var(--wr-line);
+  --color-gray-700: var(--wr-line);
+  --color-gray-800: var(--wr-muted);
+  --color-gray-900: var(--wr-ice);
+}
+
+.editor :global(.milkdown-theme-nord a) {
+  color: var(--wr-cobalt-ink);
+}

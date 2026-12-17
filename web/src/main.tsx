@@ -66,13 +66,11 @@ function AppLayout({ authEnabled }: { authEnabled: boolean }) {
   return (
     <>
       <AuthGate authEnabled={authEnabled} />
-      <ThemeProvider>
-        <SyncAllSourcesProvider>
-          <AppShell>
-            {legacyReportGeneration ? <Outlet /> : <AgentWorkspace><Outlet /></AgentWorkspace>}
-          </AppShell>
-        </SyncAllSourcesProvider>
-      </ThemeProvider>
+      <SyncAllSourcesProvider>
+        <AppShell>
+          {legacyReportGeneration ? <Outlet /> : <AgentWorkspace><Outlet /></AgentWorkspace>}
+        </AppShell>
+      </SyncAllSourcesProvider>
     </>
   )
 }
@@ -106,10 +104,10 @@ function Root({ authEnabled }: { authEnabled: boolean }) {
   ]), [authEnabled])
 
   return (
-    <>
+    <ThemeProvider>
       <RouterProvider router={router} />
       <Toaster />
-    </>
+    </ThemeProvider>
   )
 }
 

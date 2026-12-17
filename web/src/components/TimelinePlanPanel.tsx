@@ -47,7 +47,7 @@ function ImportantBadge() {
     <IconBadge
       Icon={Star}
       label="Important"
-      className="rounded-[3px] border-[#eccf9c] bg-[#fff3dd] text-[#8a4d05]"
+      className={PLAN_ITEM_STATUS_COLORS.deferred}
     />
   )
 }
@@ -57,7 +57,7 @@ function UrgentBadge() {
     <IconBadge
       Icon={Zap}
       label="Urgent"
-      className="rounded-[3px] border-[#e4bcbc] bg-[#fff1f1] text-[#a43b3b]"
+      className={PLAN_ITEM_STATUS_COLORS.cancelled}
     />
   )
 }
@@ -79,8 +79,6 @@ type IconBadgeProps = {
  * A focusable, icon-only tooltip trigger. role="img" makes aria-label naming
  * valid on this non-interactive display element; tabIndex gives native
  * keyboard focus and lets the Tooltip primitive handle hover/focus uniformly.
- * A plain span avoids the shared Badge's theme tokens on this fixed-light
- * surface.
  */
 function IconBadge({ Icon, label, className }: IconBadgeProps) {
   return (
@@ -88,7 +86,7 @@ function IconBadge({ Icon, label, className }: IconBadgeProps) {
       <TooltipTrigger
         render={
           <span
-            className={cn(styles.iconBadge, className)}
+            className={cn(styles.iconBadge, className ?? 'border-border bg-card text-muted-foreground')}
             role="img"
             tabIndex={0}
             aria-label={label}

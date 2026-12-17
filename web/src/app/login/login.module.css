@@ -1,41 +1,24 @@
 .screen {
-  --login-navy: #14273d;
-  --login-navy-deep: #0d1b2c;
-  --login-cobalt: #2f66d0;
-  --login-cobalt-dark: #214fae;
-  --login-ink: #172537;
-  --login-secondary: #52647a;
-  --login-line: #cbd6e2;
 
   display: grid;
   place-items: center;
   min-width: 320px;
   min-height: 100dvh;
   padding: 32px 16px;
-  color-scheme: light;
-  color: var(--login-ink);
-  background: #e2ebf4;
+  color: var(--wr-ink);
+  background: var(--wr-frame-ground);
   font-family: var(--font-ui, var(--font-geist-sans), 'Noto Sans CJK SC', 'Microsoft YaHei', system-ui, sans-serif);
   font-size: 14px;
   line-height: 1.5;
-}
-
-.screen ::selection {
-  color: var(--login-navy);
-  background: #bcd3fa;
-}
-
-.screen input {
-  caret-color: var(--login-cobalt);
 }
 
 .panel {
   width: min(100%, 440px);
   min-width: 0;
   padding: 30px;
-  background: #ffffff;
-  border: 1px solid var(--login-line);
-  border-top: 2px solid var(--login-navy);
+  background: var(--wr-surface);
+  border: 1px solid var(--wr-line);
+  border-top: 2px solid var(--wr-navy);
   border-radius: 5px;
 }
 
@@ -49,7 +32,7 @@
   align-items: center;
   gap: 10px;
   margin-bottom: 26px;
-  color: var(--login-secondary);
+  color: var(--wr-secondary);
   font-size: 12px;
   font-weight: 600;
 }
@@ -60,14 +43,14 @@
   width: 36px;
   height: 36px;
   color: #ffffff;
-  background: var(--login-navy-deep);
+  background: var(--wr-navy-deep);
   border: 1px solid #35506f;
   border-radius: 4px;
 }
 
 .heading h1 {
   margin: 0;
-  color: var(--login-navy);
+  color: var(--wr-heading);
   font-size: 30px;
   font-weight: 400;
   line-height: 1.16;
@@ -77,7 +60,7 @@
 
 .heading > p {
   margin: 8px 0 0;
-  color: var(--login-secondary);
+  color: var(--wr-secondary);
   font-size: 14px;
 }
 
@@ -94,14 +77,14 @@
 }
 
 .field label {
-  color: var(--login-ink);
+  color: var(--wr-ink);
   font-size: 12px;
   font-weight: 600;
 }
 
 .field > p {
   margin: 0;
-  color: var(--login-secondary);
+  color: var(--wr-secondary);
   font-size: 11px;
   line-height: 1.55;
 }
@@ -113,25 +96,25 @@
   min-width: 0;
   min-height: 44px;
   padding: 0 12px;
-  color: var(--login-secondary);
-  background: #ffffff;
-  border: 1px solid #aebed0;
+  color: var(--wr-secondary);
+  background: var(--wr-surface);
+  border: 1px solid var(--wr-control-line);
   border-radius: 4px;
 }
 
 .passwordField:focus-within {
-  outline: 3px solid #74a2fa;
+  outline: 3px solid var(--wr-focus);
   outline-offset: 3px;
 }
 
 .passwordField:has(input[aria-invalid='true']) {
-  border-color: #a43b3b;
+  border-color: var(--wr-red);
 }
 
 .passwordField:has(input:disabled) {
-  color: #42546a;
-  background: #eef2f6;
-  border-color: #b6c5d5;
+  color: var(--wr-secondary);
+  background: var(--wr-muted);
+  border-color: var(--wr-control-line);
 }
 
 .passwordField svg {
@@ -144,7 +127,7 @@
   min-width: 0;
   min-height: 42px;
   padding: 0;
-  color: var(--login-ink);
+  color: var(--wr-ink);
   background: transparent;
   border: 0;
   outline: 0;
@@ -153,12 +136,12 @@
 }
 
 .passwordField input::placeholder {
-  color: var(--login-secondary);
+  color: var(--wr-secondary);
   opacity: 1;
 }
 
 .passwordField input:disabled {
-  color: #42546a;
+  color: var(--wr-secondary);
   cursor: not-allowed;
 }
 
@@ -167,9 +150,9 @@
   align-items: flex-start;
   gap: 9px;
   padding: 12px;
-  color: #702727;
-  background: #fff1f1;
-  border: 1px solid #dca6a6;
+  color: var(--wr-red);
+  background: var(--wr-red-bg);
+  border: 1px solid var(--wr-red-line);
   border-radius: 4px;
   font-size: 13px;
   overflow-wrap: anywhere;
@@ -178,7 +161,7 @@
 .errorState svg {
   flex: none;
   margin-top: 1px;
-  color: #a43b3b;
+  color: var(--wr-red);
 }
 
 .submitButton {
@@ -189,8 +172,8 @@
   min-height: 42px;
   padding: 9px 13px;
   color: #ffffff;
-  background: var(--login-cobalt);
-  border: 1px solid var(--login-cobalt);
+  background: var(--wr-cobalt);
+  border: 1px solid var(--wr-cobalt);
   border-radius: 4px;
   font: inherit;
   font-size: 14px;
@@ -199,19 +182,19 @@
 }
 
 .submitButton:hover:not(:disabled) {
-  background: var(--login-cobalt-dark);
-  border-color: var(--login-cobalt-dark);
+  background: var(--wr-cobalt-dark);
+  border-color: var(--wr-cobalt-dark);
 }
 
 .submitButton:focus-visible {
-  outline: 3px solid #74a2fa;
+  outline: 3px solid var(--wr-focus);
   outline-offset: 3px;
 }
 
 .submitButton:disabled {
-  color: #42546a;
-  background: #d4deea;
-  border-color: #b6c5d5;
+  color: var(--wr-secondary);
+  background: var(--wr-disabled);
+  border-color: var(--wr-control-line);
   cursor: not-allowed;
 }
 
@@ -221,15 +204,15 @@
   gap: 8px;
   margin-top: 26px;
   padding-top: 16px;
-  color: var(--login-secondary);
-  border-top: 1px solid #e2e9f0;
+  color: var(--wr-secondary);
+  border-top: 1px solid var(--wr-line);
   font-size: 11px;
 }
 
 .statusDot {
   width: 7px;
   height: 7px;
-  background: #18794e;
+  background: var(--wr-green);
   border-radius: 50%;
 }
 
@@ -238,16 +221,16 @@
   gap: 12px;
   width: min(100%, 440px);
   padding: 24px;
-  color: var(--login-secondary);
-  background: #ffffff;
-  border: 1px solid var(--login-line);
+  color: var(--wr-secondary);
+  background: var(--wr-surface);
+  border: 1px solid var(--wr-line);
   border-radius: 4px;
 }
 
 .loadingLine {
   width: 52px;
   height: 2px;
-  background: var(--login-cobalt);
+  background: var(--wr-cobalt);
   animation: login-pulse 1s ease-in-out infinite alternate;
 }
 

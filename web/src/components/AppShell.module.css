@@ -1,20 +1,9 @@
 /* Shared production shell for the selected Numbered Evidence C hybrid:
    B's 248px period rail, a 24px desktop frame gutter, and a title-first body
-   with no body-level top bar. The gutter uses the same #e2ebf4 frame ground as
+   with no body-level top bar. The gutter uses the same frame ground as
    the right context rail. */
 
 .shell {
-  --wr-navy: #14273d;
-  --wr-navy-deep: #0d1b2c;
-  --wr-cobalt: #2f66d0;
-  --wr-cobalt-dark: #214fae;
-  --wr-ice: #edf3f8;
-  --wr-frame-ground: #e2ebf4;
-  --wr-ink: #172537;
-  --wr-secondary: #52647a;
-  --wr-line: #cbd6e2;
-  --wr-focus: #74a2fa;
-
   display: grid;
   grid-template-columns: 248px 24px minmax(0, 1fr);
   min-width: 320px;
@@ -246,7 +235,7 @@
   margin-top: 6px;
   padding: 8px;
   color: var(--wr-ink);
-  background: #ffffff;
+  background: var(--wr-surface);
   border: 1px solid var(--wr-line);
   border-radius: 6px;
   box-shadow: 0 10px 28px rgb(13 27 44 / 18%);
@@ -329,10 +318,6 @@
   background: var(--wr-frame-ground);
 }
 
-/* Secondary routes inherit their text color from the themed body so the dark
-   theme stays readable. The fixed-light Numbered Evidence surfaces (Timeline,
-   Plans, Reports, report workspace, generation) set their own ink/paper colors,
-   so this reset does not weaken them. */
 .body {
   min-width: 0;
   min-height: 100dvh;
@@ -340,14 +325,10 @@
   background: var(--background);
 }
 
-:global(.dark) .body {
-  color: var(--foreground);
-}
-
 @media (max-width: 780px) {
   .shell {
-    display: block;
-    min-height: 100dvh;
+    display: flex;
+    flex-direction: column;
   }
 
   .rail {
@@ -416,6 +397,7 @@
   }
 
   .body {
+    flex: 1;
     min-height: 0;
   }
 }
